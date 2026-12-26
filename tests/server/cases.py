@@ -1,0 +1,91 @@
+import json, subprocess, sys, time, urllib.error, urllib.request
+part, port, P, W, C = sys.argv[1:6]
+B = f"http://127.0.0.1:{port}/api"; tok = None; bad = 0
+run = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, **k)
+sh = lambda *a, **k: run(*C.split(), *a, **k)
+def check(name, cond, info=""):
+    global bad; print("  ok  " if cond else "  FAIL", name, "" if cond else info, flush=True); bad += not cond
+def q(m, p, d=None, auth=True):
+    r = urllib.request.Request(B+p, json.dumps(d).encode() if d is not None else None, {"Content-Type": "application/json", **({"Authorization": "Bearer "+tok} if tok and auth else {})}, method=m)
+    try: return json.load(urllib.request.urlopen(r, timeout=60))
+    except urllib.error.HTTPError as e: return {"HTTP": e.code, "body": e.read().decode()[:300]}
+    except OSError as e: return {"HTTP": 0, "body": str(e)}
+def ctl(p): return run("docker", "exec", P+"-mock-1", "python3", "-c", f"import urllib.request as u;print(u.urlopen('http://localhost:9000{p}').read().decode())").stdout.strip()
+def st(i): return q("GET", "/invoices/"+i)
+def until(f, secs=40):
+    end = time.time()+secs
+    while True:
+        x = f()
+        if x or time.time() > end: return x
+        time.sleep(0.7)
+def wait_status(i, s, secs=40): until(lambda: st(i).get("status") == s, secs); return brief(i)
+def brief(i): x = st(i); return x.get("status"), x.get("exception_status"), x.get("sent_amount")
+def inv(price, store, **k):
+    i = q("POST", "/invoices", {"price": price, "store_id": store, **k}, auth=False); p = (i.get("payments") or [{}])[0]
+    return i.get("id"), p.get("payment_address"), i
+N = 10**8
+pay = lambda a, sat, conf=0: ctl(f"/pay?addr={a}&sat={int(sat)}&conf={conf}" if conf else f"/mempool?addr={a}&sat={int(sat)}")
+def store(speed=1, **k): return q("POST", "/stores", {"name": "s", "wallets": [wallet], "default_currency": "NEMB", "checkout_settings": {"transaction_speed": speed, **k}})["id"]
+
+print(f"== {part}")
+sh("docker", "compose", "up", "-d", "backend", "worker", "mock")
+ready = until(lambda: "Application startup complete" in (x := run("docker", "logs", P+"-backend-1")).stdout+x.stderr, 90); check("server starts", ready)
+admin = lambda mail: run("docker", "exec", "-i", P+"-backend-1", "python", "create_admin.py", input=mail+"\ntestpassword1\n")
+check("nothing is open before the administrator exists", q("GET", "/manage/policies").get("HTTP") == 0)
+a = until(lambda: (x := admin("a@example.com")).returncode == 0 and x or None, 30); check("administrator from the command line", a, admin("a@example.com").stderr)
+check("second administrator refused", admin("c@example.com").returncode != 0)
+sh("docker", "compose", "up", "-d"); until(lambda: "HTTP" not in q("GET", "/manage/policies"), 60)
+check("registration closed", "HTTP" in q("POST", "/users", {"email": "b@example.com", "password": "testpassword1"}))
+x = q("POST", "/token", {"email": "a@example.com", "password": "testpassword1", "permissions": ["full_control"]}); tok = x.get("access_token") or x.get("id"); check("login", tok, x)
+until(lambda: "ready" in run("docker", "logs", P+"-mock-1").stdout, 60)
+code = """
+import sys;sys.path.insert(0,"daemons")
+import electrum_nemb,hashlib,json
+from electrum import bip32,bitcoin
+seed=hashlib.pbkdf2_hmac("sha512",("abandon "*11+"about").encode(),b"mnemonic",2048)
+r=bip32.BIP32Node.from_rootseed(seed,xtype="standard").subkey_at_private_derivation("m/44'/1036'/0'")
+print(json.dumps({"xprv":r.to_xprv(),"xpub":r.to_xpub(),"addr":[bitcoin.pubkey_to_address("p2pkh",r.subkey_at_public_derivation([0,i]).eckey.get_public_key_hex()) for i in range(3)]}))
+"""
+K = json.loads(run("docker", "exec", P+"-nemb-1", "/home/electrum/.venv/bin/python", "-c", code).stdout)
+new = lambda key: q("POST", "/wallets", {"name": "w", "xpub": key, "currency": "nemb"})
+wallet = until(lambda: new(K["xpub"]).get("id"), 40); check("public key accepted", wallet)
+
+if part == "payments":
+    for name, key in (("12 words", "abandon "*11+"about"), ("Electrum seed", "wild father tree among universe such mobile favorite target dynamic credit identify"), ("private key", K["xprv"]), ("address", K["addr"][0]), ("zpub", "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs"), ("nonsense", "hello")):
+        x = new(key); check(f"{name} refused as a wallet", "HTTP" in x, x)
+    for hot in (True, False): x = q("POST", "/wallets/create", {"currency": "nemb", "hot_wallet": hot}); check("wallet button refused", x.get("HTTP") == 422 and "Nember Wallet" in x["body"], x)
+    check("installer closed for strangers", "HTTP" in q("POST", "/configurator/deploy", {"mode": "Manual"}, auth=False))
+    s = q("POST", "/stores", {"name": "s", "wallets": [wallet], "default_currency": "NEMB"}); check("10 confirmations by default", s["checkout_settings"]["transaction_speed"] == 10, s)
+    i, a, x = inv(5, s["id"]); check("first address is the wallet's first", a == K["addr"][0], a)
+    pay(a, 5*N, 9); check("9 confirmations are not enough", wait_status(i, "confirmed")[0] == "confirmed", brief(i))
+    ctl("/mine?n=1"); check("10 are", wait_status(i, "complete")[0] == "complete", brief(i))
+    s1, s2 = store(1), store(1)
+    b, c = inv(1, s1), inv(1, s2); check("every order has its own address", len({a, b[1], c[1]}) == 3)
+    pay(b[1], N-1, 1); check("one favil short is not paid", until(lambda: float(st(b[0])["sent_amount"]) > 0) and st(b[0])["status"] == "pending", brief(b[0]))
+    pay(b[1], 1, 1); check("the rest completes it", wait_status(b[0], "complete")[0] == "complete", brief(b[0]))
+    pay(c[1], 3*N, 1); check("paid too much", wait_status(c[0], "complete")[:2] == ("complete", "paid_over"), brief(c[0]))
+    d = inv(2, s["id"]); pay(d[1], 2*N, 3); wait_status(d[0], "confirmed"); ctl("/reorg?n=3"); time.sleep(6); ctl("/mine?n=10"); time.sleep(6)
+    check("payment lost in a reorganisation is not complete", st(d[0])["status"] != "complete", brief(d[0])); print("      status then:", brief(d[0]))
+    e = inv(2, s1); pay(e[1], 2*N); check("seen without confirmations", wait_status(e[0], "paid")[0] == "paid", brief(e[0])); ctl(f"/drop?addr={e[1]}"); ctl("/mine?n=1"); time.sleep(4); check("a double spent payment is not complete", st(e[0])["status"] != "complete", brief(e[0]))
+    q("PATCH", "/stores/"+s1, {"checkout_settings": {"rate_rules": "X_X = coingecko(X_X)\nNEMB_EUR = 0.5"}}); x = inv(3, s1, currency="EUR")[2]; check("3 EUR at 0.5 is 6 NEMB", x["payments"] and float(x["payments"][0]["amount"]) == 6, x["payments"])
+    f = q("PATCH", "/stores/"+s2, {"checkout_settings": {"expiration": 1}}); f = inv(4, s2)
+    x = wait_status(f[0], "expired", 80); check("unpaid order expires", x[0] == "expired", x); pay(f[1], 4*N, 1); time.sleep(5); print("      paid after expiry:", brief(f[0]))
+    x = q("GET", f"/invoices?query={f[1]}"); check("invoice is found by its address", [y["id"] for y in x.get("result", [])] == [f[0]], str(x)[:200])
+else:
+    s = store(1); a = inv(1, s); b = inv(2, s)
+    ctl("/down"); time.sleep(2); t = time.time(); x = inv(3, s); check("no new payment address without a server", not x[2].get("payments"), x[:2]); print("      answered in %.0f s" % (time.time()-t))
+    ctl(f"/pay?addr={a[1]}&sat={N}&conf=2"); check("not paid while the server is away", st(a[0])["status"] == "pending"); ctl("/up")
+    check("payment made during the outage is found", wait_status(a[0], "complete", 60)[0] == "complete", brief(a[0]))
+    y = until(lambda: (z := inv(3, s))[1] and z, 40); check("new orders work again", y)
+    run("docker", "stop", "-t", "5", P+"-nemb-1"); pay(b[1], 2*N, 1); run("docker", "start", P+"-nemb-1"); check("paid while the daemon was off", wait_status(b[0], "complete", 60)[0] == "complete", brief(b[0]))
+    c = inv(4, s); x = sh("./backup.sh", W); check("backup", x.returncode == 0 and "Saved" in x.stdout, x.stdout+x.stderr[-500:]); file = x.stdout.split("Saved ")[-1].split(". Keep")[0]
+    up = until(lambda: "HTTP" not in q("GET", "/manage/policies"), 60); check("works after the backup", up)
+    check("wrong backup file changes nothing", sh("./restore.sh", "README.md", "--yes").returncode != 0 and st(c[0]).get("status") == "pending")
+    sh("docker", "compose", "rm", "-sf", "backend", "worker", "nemb", "database", "proxy", "renderer"); x = run("docker", "volume", "rm", *(f"{P}_{v}" for v in ("dbdata", "datadir", "nemb_data", "caddy_data"))); check("everything lost", x.returncode == 0, x.stderr)
+    x = sh("./restore.sh", file, "--yes"); check("restore", x.returncode == 0 and "Restored" in x.stdout, x.stdout+x.stderr[-500:]); sh("docker", "compose", "up", "-d")
+    until(lambda: "HTTP" not in q("GET", "/manage/policies"), 90); check("open order is back", st(c[0]).get("status") == "pending", st(c[0]))
+    until(lambda: inv(1, s)[1], 40); pay(c[1], 4*N, 1); check("and it can be paid", wait_status(c[0], "complete", 60)[0] == "complete", brief(c[0]))
+    d = inv(1, s); check("a new order gets a new address", d[1] and d[1] not in (a[1], b[1], c[1]), d[1])
+    sh("docker", "compose", "restart", "-t", "5"); until(lambda: "HTTP" not in q("GET", "/manage/policies"), 90); pay(d[1], N, 1); check("works after a restart of everything", wait_status(d[0], "complete", 60)[0] == "complete", brief(d[0]))
+    log = run("docker", "logs", P+"-mock-1").stdout; check("server's list of other servers is never asked", "PEERS ASKED" not in log)
+print("FAILED" if bad else "ALL OK", bad); sys.exit(bool(bad))

@@ -19,6 +19,14 @@ defined( 'ABSPATH' ) || exit;
 define( 'NEMB_CHECKOUT_FILE', __FILE__ );
 define( 'NEMB_CHECKOUT_VERSION', '0.1.0' );
 
+register_activation_hook(
+	__FILE__,
+	function ( $network_wide ) {
+		require_once __DIR__ . '/includes/class-nemb-checkout-orders.php';
+		Nemb_Checkout_Orders::request_resume( $network_wide );
+	}
+);
+
 add_action(
 	'before_woocommerce_init',
 	function () {

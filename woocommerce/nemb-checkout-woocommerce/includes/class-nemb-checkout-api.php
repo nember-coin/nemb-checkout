@@ -3,6 +3,10 @@ defined( 'ABSPATH' ) || exit;
 
 /** Talks to the shop owner's checkout server. */
 class Nemb_Checkout_Api {
+	/** Exception codes: the server says that the invoice does not exist, or it cannot be reached at all. */
+	const MISSING     = 404;
+	const UNREACHABLE = 1;
+
 	/** @var string */
 	private $url;
 
@@ -12,7 +16,8 @@ class Nemb_Checkout_Api {
 
 	/** Accepts the address with or without /, /api or /admin at the end. */
 	public static function clean_url( $url ) {
-		return preg_replace( '~(/(api|admin))?/*$~i', '', trim( (string) $url ) );
+		$url = preg_replace( '~[?#].*$~s', '', trim( (string) $url ) );
+		return preg_replace( '~(/+(api|admin))*/*$~i', '', $url );
 	}
 
 	/** Payment data must not travel unencrypted. Plain HTTP is only allowed on the same machine. */
@@ -33,13 +38,17 @@ class Nemb_Checkout_Api {
 	}
 
 	public function create_invoice( array $fields ) {
-		return $this->request( 'POST', '/invoices', $fields );
+		return $this->request( 'POST', '/invoices', $fields, 'id', 20 );
 	}
 
 	public function get_invoice( $id ) {
 		$invoice = $this->request( 'GET', '/invoices/' . $id );
 		if ( $invoice['id'] !== $id ) {
 			throw new Exception( 'The checkout server returned another invoice.' );
+		}
+		// Everything below is compared or shown as text.
+		foreach ( array( 'status', 'exception_status', 'store_id', 'order_id', 'price', 'currency', 'sent_amount' ) as $field ) {
+			$invoice[ $field ] = isset( $invoice[ $field ] ) && is_scalar( $invoice[ $field ] ) ? (string) $invoice[ $field ] : '';
 		}
 		return $invoice;
 	}
@@ -48,13 +57,13 @@ class Nemb_Checkout_Api {
 		return (array) $this->request( 'GET', '/cryptos', null, 'result' )['result'];
 	}
 
-	private function request( $method, $path, $body = null, $required = 'id' ) {
+	private function request( $method, $path, $body = null, $required = 'id', $timeout = 5 ) {
 		if ( ! self::is_allowed_url( $this->url ) ) {
 			throw new Exception( 'The checkout server address must start with https://.' );
 		}
 		$args = array(
 			'method'      => $method,
-			'timeout'     => 20,
+			'timeout'     => $timeout,
 			'redirection' => 0,
 			'headers'     => array(
 				'Accept'       => 'application/json',
@@ -66,10 +75,14 @@ class Nemb_Checkout_Api {
 		}
 		$response = wp_remote_request( $this->url . '/api' . $path, $args );
 		if ( is_wp_error( $response ) ) {
-			throw new Exception( 'No answer from the checkout server: ' . $response->get_error_message() );
+			throw new Exception( 'No answer from the checkout server: ' . $response->get_error_message(), self::UNREACHABLE );
 		}
 		$code = (int) wp_remote_retrieve_response_code( $response );
 		$data = json_decode( wp_remote_retrieve_body( $response ), true );
+		// A proxy or a wrong address can answer 404 too, but not with this text.
+		if ( 404 === $code && is_array( $data ) && isset( $data['detail'] ) && is_string( $data['detail'] ) && false !== strpos( $data['detail'], 'does not exist' ) ) {
+			throw new Exception( 'The invoice does not exist on the checkout server.', self::MISSING );
+		}
 		if ( 200 !== $code || ! is_array( $data ) || ! isset( $data[ $required ] ) ) {
 			throw new Exception( 'Unexpected answer from the checkout server (HTTP ' . $code . ').' );
 		}

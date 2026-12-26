@@ -12,7 +12,8 @@ panel and an API.
 
 ## What you need
 
-- A server with Docker and the Docker Compose plugin, and about 5 GB of free disk space.
+- A server with Docker and the Docker Compose plugin, 2 GB of memory and about 5 GB
+  of free disk space. Images exist for x86-64 and ARM64. It was tested on x86-64.
 - A domain name that points to the server, with ports 80 and 443 open.
 - The extended public key (starts with `xpub`) of a NEMB wallet that uses
   standard `N...` addresses. In Nember Wallet it is under Settings, "Key for a
@@ -23,29 +24,39 @@ panel and an API.
 
 ```sh
 cp .env.example .env       # set your domain and DB_PASSWORD
-docker compose up -d --build
+docker compose up -d --build backend worker
+docker compose exec backend python create_admin.py   # your email and a password
+docker compose up -d
 ```
+
+The second command starts only the inside of the server. Nobody can reach it from
+the internet until the last command, so the administrator account is surely yours.
+Nobody else can register after that. If the third command says that the server is not
+ready, wait a minute and repeat it.
 
 Caddy gets the HTTPS certificate itself, usually within a minute. If the page
 does not open, check the domain and ports 80 and 443, then see
 `docker compose logs proxy`.
 
-Then, right away:
+Then open `https://your-domain/admin`:
 
-1. Open `https://your-domain/admin/register` and create the first account. **It
-   becomes the administrator, so do this before anyone else can.** Registration
-   closes after it. Turn on two-factor login in the profile.
-2. Wallets: add a wallet with currency `nemb` and paste your `xpub`. Do not use
-   the "+" button in that field: it makes a new wallet whose secret is kept on
-   the server.
+1. Turn on two-factor login in the profile.
+2. Wallets: add a wallet with currency `nemb` and paste your `xpub`. The server
+   refuses seeds and private keys. The "+" button in that field does not work here
+   on purpose, because it would make a wallet whose seed has been on the server.
 3. Stores: create a store with that wallet and choose `NEMB` as the default
    currency (the form starts with USD).
-4. In the store's checkout settings choose how many confirmations to wait for.
-   The default is 0, which means that an unconfirmed payment is accepted.
-   Wait for more before you send goods, especially for larger amounts.
-   The checkout asks the customer for an email by default. Turn that off there
-   if you do not need it.
+4. The checkout settings of the store:
+   - Confirmations: 10 by default, which is about 10 minutes, and 10 is the most.
+     With 0 an order counts as paid before the payment is in a block, and such a
+     payment can still disappear. Use fewer only for small amounts.
+   - Expiration: 15 minutes by default. 60 is safer, see Late payments.
+   - The checkout asks the customer for an email by default. Turn that off if you do
+     not need it.
 5. Make a small test payment to yourself and check that it reaches your wallet.
+
+Use one `xpub` on one server only. Two servers with the same key give the same
+addresses to different customers.
 
 ## Prices
 
@@ -64,11 +75,19 @@ currency offers no way to pay with NEMB.
 
 ## Late payments
 
-An invoice is open for 15 minutes by default. When it expires unpaid, Bitcart
-gives its address to a later invoice. A customer who pays an expired invoice can
-then pay for somebody else's order. Set a longer expiration in the store's
-checkout settings, for example 60 minutes, and check the payments before you
-send something valuable.
+A customer who pays after the invoice has expired has paid you, but the order does not
+become paid by itself. When an invoice expires unpaid, Bitcart also gives its address to
+a later invoice, so a late payment can count for somebody else's order. Set a longer
+expiration, for example 60 minutes, and check the payments before you send something
+valuable.
+
+If a customer says that they have paid, ask for the transaction or the address. Look it
+up on the [explorer](https://explorer.nember.org) and search for the address under
+Invoices in the admin panel. If it is right, mark the invoice as complete there.
+
+When the checkout has no connection to a NEMB server, new invoices offer no way to pay.
+Payments to invoices that are already open are found when the connection is back, if
+the invoice has not expired by then.
 
 ## WooCommerce
 
@@ -83,7 +102,9 @@ marks the order as paid when the payment is complete.
 3. For prices in NEMB, choose the currency "Nember" under WooCommerce, Settings,
    General, with the currency position "Right with space". For prices in another
    currency, set a rate first (see Prices).
-4. Buy something from yourself and check that the order becomes "Processing".
+4. In the store's checkout settings leave the creation of invoices without a login
+   (anonymous invoices) on. The shop has no login on the checkout server.
+5. Buy something from yourself and check that the order becomes "Processing".
 
 What happens to an order:
 
@@ -91,35 +112,57 @@ What happens to an order:
 | --- | --- |
 | Not paid | Pending. The customer can pay again with a new invoice |
 | Seen, waiting for confirmations | On hold |
-| Complete, right amount and currency | Processing or completed |
+| Complete, right amount and currency | Processing, or Completed when there is nothing to ship |
+| Complete, but too much was sent | The same, with a note |
 | Expired with a part paid, or not confirmed in time | On hold with a note |
 | Complete, but the order total has changed | On hold with a note |
+| Complete after the order was cancelled | Processing or Completed |
 
 The shop never trusts a notification by itself. It asks the checkout server about
 the invoices that it created. If a notification is lost, the shop checks again
-when the customer returns, and on a schedule for about half a day.
+when the customer returns, and on a schedule for up to 14 days. To check at once, open
+the order and choose "Check NEMB payment" under Order actions.
+
+WooCommerce cancels unpaid orders after "Hold stock" (60 minutes by default, under
+Products, Inventory). Keep the expiration of invoices shorter than that. For small
+prices in NEMB set the number of decimals under General so that nothing is rounded away.
 
 Refunds are not automatic: send the NEMB back from your wallet. A shop on the same
 private network as the checkout server must be added to the allowed internal hosts
 in the server's policies, otherwise Bitcart does not send notifications to it.
 
-Tested with WordPress 7.2, WooCommerce 11.4 and PHP 8.3.
+Tested with WordPress 7.2, WooCommerce 11.4 and PHP 8.3, with and without the new order
+storage (HPOS) and with a persistent object cache.
 
 ## Update and backup
 
-- Images and libraries are pinned to exact versions. Update only to a version
-  of this package that was tested.
-- Back up `.env` and the `dbdata`, `datadir` and `nemb_data` volumes. Your coins depend
-  only on your wallet's seed, which is not on the server.
+```sh
+./backup.sh /path/to/folder                   # stops the shop for a few seconds
+./restore.sh nemb-checkout-DATE.tar.gz        # on this server or on a new one
+```
+
+- Copy the backup and `.env` to another computer and keep them private: they contain
+  the accounts, the orders and your `xpub`.
+- Do not delete single volumes. Without the daemon's data, invoices that are open can
+  no longer be paid.
+- After restoring an old backup, addresses that were given out since then are given out
+  again. Check late payments by hand for a while.
+- Your coins depend only on your wallet's seed, which is not on the server.
+- Images and Python code are pinned to exact versions. Update only to a version
+  of this package that was tested, and make a backup first.
 
 ## Good to know
 
-- The coin daemon checks every block header (hash, chain and difficulty), but
-  not the full mining work, because that needs a 2.5 GB data set. Use servers you trust. By
-  default it uses the project's ElectrumX servers. To use your own, set
-  `NEMB_SERVER=host:50002:s` and `NEMB_ONESERVER=true` in `.env`.
+- The coin daemon checks every block header, including the whole proof of work, and
+  follows the chain with the most work. Old blocks must match a list that comes with
+  this package. A server that lies cannot make up a payment without real mining, but it
+  can hide one, and somebody with many graphics cards could mine a false chain for a
+  daemon that sees only their server. That is why confirmations matter.
+- By default the daemon uses the project's two ElectrumX servers and never the ones that
+  a server recommends. To use only your own, set `NEMB_SERVER=host:50002:s` and
+  `NEMB_ONESERVER=true` in `.env`.
 - The checkout sees a payment within seconds. Nember Wallet shows it with the
-  next block. If more than 20 orders in a row stay unpaid, use Settings,
+  next block. If 20 or more orders in a row stay unpaid, use Settings,
   "Search deeper" in the wallet to find later payments.
 - Browsers remember that your domain uses HTTPS (HSTS, one year), so the domain
   cannot go back to plain HTTP.
@@ -130,14 +173,19 @@ Tested with WordPress 7.2, WooCommerce 11.4 and PHP 8.3.
 ## How it works
 
 `nemb/electrum_nemb.py` teaches the unmodified Electrum library used by Bitcart
-about Nember: address prefixes, 120-byte EmberPow headers and the difficulty
-rule. `nemb/nemb.py` is the coin daemon, `nemb/sdk_nemb.py` and
+about Nember: address prefixes, 120-byte EmberPow headers, the proof of work and the
+difficulty rule. `nemb/pow/` is the EmberPow code of the Nember node. `nemb/nemb.py` is the coin daemon, `nemb/sdk_nemb.py` and
 `nemb/patch_backend.py` register the coin in Bitcart.
 
-Check the headers your daemon has downloaded (it must be fully synced):
+Check the headers your daemon has downloaded (it must be fully synced). With `--all` it
+computes the work of every block again, which takes a minute or a few:
 
 ```sh
-docker compose exec -T nemb python - < tests/test_electrum_nemb.py
+docker compose exec -T nemb python - --all < tests/test_electrum_nemb.py
 ```
 
-MIT license. Bitcart and Electrum are MIT licensed, emberpow is Apache-2.0.
+`tests/server/run.sh` runs the whole server against a pretend NEMB server, and
+`tests/woocommerce/run.sh` does the same for the plugin.
+
+MIT license. Bitcart and Electrum are MIT licensed. emberpow and `nemb/pow/crypto` are
+Apache-2.0.

@@ -82,10 +82,19 @@ class Nemb_Checkout_Gateway extends WC_Payment_Gateway {
 		} catch ( Exception $e ) {
 			WC_Admin_Settings::add_error( $e->getMessage() );
 		}
+		$most = 'NEMB' === get_woocommerce_currency() ? 8 : 2;
+		if ( wc_get_price_decimals() > $most ) {
+			/* translators: %d: number of decimals */
+			WC_Admin_Settings::add_error( sprintf( __( 'Prices have too many decimals for the checkout server. Use at most %d under WooCommerce, Settings, General.', 'nemb-checkout-woocommerce' ), $most ) );
+		}
 	}
 
 	public function api() {
-		return new Nemb_Checkout_Api( $this->get_option( 'server_url' ) );
+		return new Nemb_Checkout_Api( $this->server_url() );
+	}
+
+	private function server_url() {
+		return Nemb_Checkout_Api::clean_url( $this->get_option( 'server_url' ) );
 	}
 
 	public function store_id() {
@@ -100,60 +109,72 @@ class Nemb_Checkout_Gateway extends WC_Payment_Gateway {
 		return ! $this->needs_setup() && parent::is_available();
 	}
 
+	/**
+	 * Two open tabs or a double click must not create two invoices, so the
+	 * order stays locked from the first look until the new invoice is saved.
+	 */
 	public function process_payment( $order_id ) {
-		$order = wc_get_order( $order_id );
 		try {
-			$invoice = $this->reusable_invoice( $order );
-			if ( $order->is_paid() ) {
-				return array(
-					'result'   => 'success',
-					'redirect' => $this->get_return_url( $order ),
-				);
-			}
-			if ( ! $invoice ) {
-				$invoice = $this->new_invoice( $order );
-			}
-		} catch ( Exception $e ) {
+			$redirect = Nemb_Checkout_Orders::locked(
+				$order_id,
+				function ( WC_Order $order ) {
+					return $this->payment_page( $order );
+				}
+			);
+		} catch ( Throwable $e ) {
 			Nemb_Checkout_Orders::log( $order_id, $e->getMessage() );
-			wc_add_notice( __( 'Payment with NEMB is not available right now. You were not charged. Please try again or choose another way to pay.', 'nemb-checkout-woocommerce' ), 'error' );
+			$notice = __( 'Payment with NEMB is not available right now. You were not charged. Please try again or choose another way to pay.', 'nemb-checkout-woocommerce' );
+			if ( current_user_can( 'manage_woocommerce' ) ) {
+				/* translators: %s: error message */
+				$notice .= ' ' . sprintf( __( 'Only shop managers see this: %s', 'nemb-checkout-woocommerce' ), esc_html( $e->getMessage() ) );
+			}
+			wc_add_notice( $notice, 'error' );
 			return array( 'result' => 'failure' );
 		}
 		return array(
 			'result'   => 'success',
-			'redirect' => $this->api()->checkout_url( $invoice['id'] ),
+			'redirect' => $redirect,
 		);
 	}
 
-	/** A customer who comes back gets the same invoice while it is still open and for the same total. */
-	private function reusable_invoice( WC_Order &$order ) {
-		$ids = Nemb_Checkout_Orders::invoice_ids( $order );
-		if ( ! $ids ) {
-			return null;
-		}
-		try {
-			Nemb_Checkout_Orders::sync( $order->get_id(), $order->get_order_key() );
-		} catch ( Exception $e ) {
-			Nemb_Checkout_Orders::log( $order->get_id(), $e->getMessage() );
-		}
-		$order = wc_get_order( $order->get_id() );
-		foreach ( array_reverse( $ids ) as $id ) {
+	/** @return string Where to send the customer: an invoice that is still good, a new one, or the order when nothing is left to pay. */
+	private function payment_page( WC_Order $order ) {
+		$reuse = '';
+		foreach ( array_reverse( Nemb_Checkout_Orders::invoices( $order ) ) as $record ) {
+			$current = $record['server'] === $this->server_url() && $record['store'] === $this->store_id();
 			try {
-				$invoice = $this->api()->get_invoice( $id );
+				$invoice = ( new Nemb_Checkout_Api( $record['server'] ) )->get_invoice( $record['id'] );
 			} catch ( Exception $e ) {
-				continue; // Deleted on the server. The order can still be paid with a new invoice.
-			}
-			if ( Nemb_Checkout_Orders::mismatch( $order, $invoice, $this ) ) {
+				Nemb_Checkout_Orders::log( $order->get_id(), $record['id'] . ': ' . $e->getMessage() );
+				if ( $current && Nemb_Checkout_Api::MISSING !== $e->getCode() ) {
+					throw $e; // It may be paid already. Do not ask for the money again.
+				}
 				continue;
 			}
-			$open = 'pending' === $invoice['status'] && isset( $invoice['time_left'] ) && $invoice['time_left'] > 120;
+			Nemb_Checkout_Orders::apply( $order, $invoice, $record );
+			if ( $reuse || Nemb_Checkout_Orders::mismatch( $order, $invoice, $record ) ) {
+				continue;
+			}
+			$part = 'paid_partial' === $invoice['exception_status'];
+			$open = 'pending' === $invoice['status'] && ( $part || ( $current && isset( $invoice['time_left'] ) && $invoice['time_left'] > 120 ) );
 			// A payment already on its way must not be asked for twice.
 			if ( $open || in_array( $invoice['status'], array( 'paid', 'unconfirmed', 'confirmed', 'complete' ), true ) ) {
-				return $invoice;
+				$reuse = ( new Nemb_Checkout_Api( $record['server'] ) )->checkout_url( $record['id'] );
 			}
 		}
-		return null;
+		if ( $order->is_paid() ) {
+			return $this->get_return_url( $order );
+		}
+		if ( $reuse ) {
+			return $reuse;
+		}
+		if ( $order->has_status( 'on-hold' ) && Nemb_Checkout_Orders::invoices( $order ) ) {
+			return $this->get_return_url( $order ); // Part of the money has arrived. The shop decides what happens next.
+		}
+		return $this->api()->checkout_url( $this->new_invoice( $order ) );
 	}
 
+	/** @return string The invoice ID. */
 	private function new_invoice( WC_Order $order ) {
 		$invoice = $this->api()->create_invoice(
 			array(
@@ -161,7 +182,6 @@ class Nemb_Checkout_Gateway extends WC_Payment_Gateway {
 				'currency'         => $order->get_currency(),
 				'store_id'         => $this->store_id(),
 				'order_id'         => (string) $order->get_id(),
-				'buyer_email'      => $order->get_billing_email(),
 				'notification_url' => Nemb_Checkout_Orders::notification_url( $order ),
 				'redirect_url'     => $this->get_return_url( $order ),
 			)
@@ -169,20 +189,29 @@ class Nemb_Checkout_Gateway extends WC_Payment_Gateway {
 		if ( ! Nemb_Checkout_Api::is_id( $invoice['id'] ) ) {
 			throw new Exception( 'The checkout server returned a wrong invoice ID.' );
 		}
-		$problem = Nemb_Checkout_Orders::mismatch( $order, $invoice, $this );
+		$record = array(
+			'id'     => $invoice['id'],
+			'server' => $this->server_url(),
+			'store'  => $this->store_id(),
+			'time'   => time(),
+		);
+		if ( isset( $invoice['price'] ) && is_scalar( $invoice['price'] ) && ! Nemb_Checkout_Orders::same_amount( $invoice['price'], $order->get_total() ) ) {
+			throw new Exception( 'The checkout server rounded the total ' . $order->get_total() . ' ' . $order->get_currency() . ' to ' . $invoice['price'] . '. Set fewer decimals under WooCommerce, Settings, General.' );
+		}
+		$problem = Nemb_Checkout_Orders::mismatch( $order, $invoice, $record );
 		if ( $problem ) {
 			throw new Exception( $problem );
 		}
 		if ( empty( $invoice['payments'] ) ) {
 			throw new Exception( 'The checkout server offers no way to pay in ' . $order->get_currency() . '. Set a rate rule for the store or use NEMB prices.' );
 		}
-		$ids   = Nemb_Checkout_Orders::invoice_ids( $order );
-		$ids[] = $invoice['id'];
-		$order->update_meta_data( Nemb_Checkout_Orders::META_INVOICES, $ids );
+		$records   = Nemb_Checkout_Orders::invoices( $order );
+		$records[] = $record;
+		$order->update_meta_data( Nemb_Checkout_Orders::META_INVOICES, $records );
+		$order->save();
 		/* translators: %s: invoice ID */
 		$order->add_order_note( sprintf( __( 'NEMB invoice %s created.', 'nemb-checkout-woocommerce' ), $invoice['id'] ) );
-		$order->save();
-		Nemb_Checkout_Orders::schedule_check( $order->get_id() );
-		return $invoice;
+		Nemb_Checkout_Orders::schedule_check( $order->get_id(), 5 * MINUTE_IN_SECONDS );
+		return $invoice['id'];
 	}
 }

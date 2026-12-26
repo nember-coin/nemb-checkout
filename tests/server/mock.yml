@@ -1,0 +1,14 @@
+services:
+  mock:
+    image: nemb-checkout-daemon
+    restart: unless-stopped
+    entrypoint: ["/home/electrum/.venv/bin/python", "/m/server.py"]
+    user: root
+    volumes: ["${TESTDIR}/mock:/m:ro", "mock_state:/state"]
+  nemb:
+    # The real daemon, but it accepts the home-made chain of the mock server.
+    entrypoint: ["/home/electrum/.venv/bin/python", "/m/daemon.py"]
+    environment: { TEST_OFF: "known,mix" }
+    volumes: ["${TESTDIR}/mock:/m:ro"]
+volumes:
+  mock_state:

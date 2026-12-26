@@ -14,7 +14,7 @@ class Chain:
 tip = len(raw)//S - 1; ok = 0
 def check(name, cond):
     global ok; print("ok  " if cond else "FAIL", name); ok += not cond
-for h in (0, 1, 2, 180, 181, 182, 2016, 20161, tip): check(f"header {h} accepted", n.can_connect(Chain(h-1), hdr(h)))
+for h in (0, 1, n.last_known_height()+1, tip-1, tip): check(f"header {h} accepted", n.can_connect(Chain(h-1), hdr(h)))
 for f, v in (("bits", 0x1E0FFFFF), ("nonce64", 1), ("mix_hash", "11"*32), ("merkle_root", "22"*32), ("timestamp", hdr(tip)["timestamp"]+1), ("prev_block_hash", "33"*32)):
     x = copy.deepcopy(hdr(tip)); x[f] = v; check(f"changed {f} refused", not n.can_connect(Chain(tip-1), x))
 check("round trip", all(b.serialize_header(hdr(h)) == raw[h*S:(h+1)*S] for h in (0, 1, tip)))
@@ -23,6 +23,18 @@ c = Chain(-1);
 try: n.verify_chunk(c, 0, bytes(bad)); check("changed chunk refused", False)
 except InvalidHeader: check("changed chunk refused", True)
 n.verify_chunk(c, 0, raw[:2016*S]); check("first chunk accepted", True)
+known = n.constants.net.CHUNK_HASHES; last = n.last_known_height()
+check("known blocks", all(b.hash_header(hdr((i+1)*2016-1)) == h for i, h in enumerate(known)))
+x = copy.deepcopy(hdr(tip)); saved = n._verify; n._verify = lambda *a, **k: ""  # pretend that the cheap checks passed
+for f, v in (("mix_hash", "11"*32), ("nonce64", 1)):
+    y = copy.deepcopy(x); y[f] = v; check(f"wrong work ({f}) refused by the full check", not n.can_connect(Chain(tip-1), y))
+check("real work accepted by the full check", n.can_connect(Chain(tip-1), x)); n._verify = saved
+check("old header alone refused", not n.can_connect(Chain(999), hdr(1000)))
+try: n.verify_chunk(Chain(-1), 0, raw[:2015*S]); check("short old chunk refused", False)
+except InvalidHeader: check("short old chunk refused", True)
+i = len(known); n.verify_chunk(Chain(last), i, raw[i*2016*S:(i+1)*2016*S]); check("first chunk after the known blocks accepted", True)
+if "--all" in sys.argv:  # compute the work of every block, about 4 ms each
+    n.verify_mix([hdr(h) for h in range(1, tip+1)]); check(f"full work of all {tip} blocks", True)
 check("N address accepted", bitcoin.is_address(bitcoin.hash160_to_p2pkh(bytes(20))) and bitcoin.hash160_to_p2pkh(bytes(20))[0] == "N")
 check("bitcoin address refused", not bitcoin.is_address("1BoatSLRHtKNngkdXEeobR76b53LETtpyT") and not bitcoin.is_address("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"))
 check("payment link", bip21.create_bip21_uri(bitcoin.hash160_to_p2pkh(bytes(20)), 150000000, None).startswith("nember:N"))

@@ -36,3 +36,24 @@ old = 's.union({"SATS"})'
 assert text.count(old) == 1, f"Bitcart changed, not found: {old!r}"
 currencies = "NEMB AUD BRL CAD CHF CNY CZK DKK EUR GBP HUF INR JPY KRW MXN NOK NZD PLN RON SEK TRY UAH USD ZAR".split()
 registry.write_text(text.replace(old, f"s.union({set(currencies)!r})"))
+
+
+def replace(path, old, new):
+    file = pathlib.Path(path)
+    text = file.read_text()
+    assert text.count(old) == 1, f"Bitcart changed, not found: {old!r}"
+    file.write_text(text.replace(old, new))
+
+
+# Safer defaults: wait for 10 blocks (10 minutes), and strangers cannot use the server installer.
+replace("/app/api/schemas/stores.py", "transaction_speed: int = 0", "transaction_speed: int = 10")
+replace(
+    "/app/api/schemas/policies.py", "allow_anonymous_configurator: bool = True", "allow_anonymous_configurator: bool = False"
+)
+# The "+" button would make a wallet whose seed has been on the server.
+head = "    async def create_wallet_seed(self, data: CreateWalletData) -> dict[str, Any]:\n"
+replace(
+    "/app/api/services/crud/wallets.py",
+    head,
+    head + '        raise HTTPException(422, "Make the wallet in Nember Wallet and paste its public key (xpub) here")\n',
+)
