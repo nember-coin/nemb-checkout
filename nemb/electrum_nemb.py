@@ -24,7 +24,9 @@ import ctypes
 import functools
 import os
 import pathlib
+import statistics
 import threading
+import time
 
 import electrum
 import electrum.address_synchronizer
@@ -51,6 +53,8 @@ GENESIS_PADDING = bytes(HEADER_SIZE - GENESIS_SIZE)
 POW_LIMIT = int("00000fff" + "ff" * 28, 16)  # consensus.powLimit, the same on testnet
 DGW_PAST = 180
 SPACING = 60
+MAX_FUTURE = 720  # seconds, MAX_FUTURE_BLOCK_TIME_DGW of the node
+MEDIAN_SPAN = 11
 URI_SCHEME = "nember"
 MIN_RELAY_FEE = 1_000_000  # favils per 1000 bytes (0.01 NEMB)
 SUPPLY_LIMIT = 21_000_000_000  # nMaxMoney sanity limit of the node
@@ -245,7 +249,7 @@ def verify_mix(headers: list) -> None:
     with _pow_lock:  # nobody may free a context that is in use
         for epoch, group in by_epoch.items():
             check = functools.partial(_check_one_mix, _pow_context(epoch))
-            for height, right in _pow_threads.map(check, group):
+            for height, right in list(_pow_threads.map(check, group)):  # wait for all of them
                 if not right:
                     raise InvalidHeader(f"the proof of work of block {height} was not done")
 
@@ -283,13 +287,22 @@ def next_bits(past: list) -> int:
 def _read_past(self, height: int) -> list:
     """The headers DarkGravityWave needs for the block at `height`."""
     if height - 1 < DGW_PAST:
-        start = max(0, height - 1)  # only the previous height matters
+        start = max(0, height - MEDIAN_SPAN)  # the difficulty is fixed, see next_bits
     else:
         start = height - DGW_PAST
     past = [self.read_header(h) for h in range(start, height)]
     if any(header is None for header in past):
         raise MissingHeader(height)
     return past
+
+
+def _check_time(header: dict, past: list) -> None:
+    """The time rules of the node. Without them a false chain could make its own difficulty fall."""
+    if header["timestamp"] > time.time() + MAX_FUTURE:
+        raise InvalidHeader(f"block {header['block_height']} is from the future: is the clock right?")
+    # Of an even number the node takes the upper middle one.
+    if past and header["timestamp"] <= statistics.median_high(h["timestamp"] for h in past[-MEDIAN_SPAN:]):
+        raise InvalidHeader(f"block {header['block_height']} is too old for its place")
 
 
 def _verify(header: dict, prev_hash: str, bits: int, expected_hash: str | None = None) -> str:
@@ -325,6 +338,8 @@ def verify_chunk(self, index: int, data: bytes) -> None:
             expected = None
         header = deserialize_header(data[i * HEADER_SIZE : (i + 1) * HEADER_SIZE], height)
         prev_hash = _verify(header, prev_hash, next_bits(past), expected)
+        if not known:
+            _check_time(header, past)
         past.append(header)
         del past[:-DGW_PAST]
         if not known and height > 0 and expected != prev_hash:  # those we already have were checked
@@ -348,8 +363,10 @@ def can_connect(self, header: dict | None, *, check_height: bool = True) -> bool
         prev_hash = self.get_hash(height - 1)
         if prev_hash != header.get("prev_block_hash"):
             return False
-        _verify(header, prev_hash, next_bits(_read_past(self, height)))
+        past = _read_past(self, height)
+        _verify(header, prev_hash, next_bits(past))
         if height > last_known_height():
+            _check_time(header, past)
             verify_mix([header])
     except Exception:
         return False
@@ -379,6 +396,46 @@ def get_chainwork(self, height: int | None = None) -> int:
             total += 2**256 // (Blockchain.bits_to_target(bits) + 1)
             _CHAINWORK[header_hash] = total
         return total
+
+
+def _whole_headers(raw: bytes) -> int:
+    """How many headers from the start of the file are in order and linked to each other."""
+    prev_hash = "00" * 32
+    for height in range(len(raw) // HEADER_SIZE):
+        try:
+            header = deserialize_header(raw[height * HEADER_SIZE : (height + 1) * HEADER_SIZE], height)
+            if header["prev_block_hash"] != prev_hash:
+                return height
+            prev_hash = blockchain.hash_header(header)
+        except InvalidHeader:
+            return height
+    return len(raw) // HEADER_SIZE
+
+
+def repair_headers(headers_dir: pathlib.Path) -> None:
+    """A power cut can leave empty or half-written headers at the end of the file, and Electrum
+    would never get over them. Cut them off: they are downloaded again."""
+    for fork in (headers_dir / "forks").glob("fork2_*"):
+        fork.unlink()
+    path = headers_dir / "blockchain_headers"
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    whole = _whole_headers(raw)
+    if whole <= last_known_height():
+        whole -= whole % blockchain.CHUNK_SIZE  # old headers come as whole chunks
+    if whole * HEADER_SIZE != len(raw):
+        print(f"nember: {path} was damaged, headers from {whole} on are downloaded again", flush=True)
+        os.truncate(path, whole * HEADER_SIZE)
+
+
+def _wrap_read_blockchains(original):
+    @functools.wraps(original)
+    def read_blockchains(self):
+        repair_headers(self.headers_dir)
+        original(self)
+
+    return read_blockchains
 
 
 def _wrap_get_block_headers(original):
@@ -432,6 +489,7 @@ def _patch() -> None:
     for owner, names in (
         (blockchain, "HEADER_SIZE MAX_TARGET CHUNK_SIZE serialize_header deserialize_header hash_raw_header hash_header"),
         (electrum.interface, "HEADER_SIZE"),
+        (blockchain.BlockchainManager, "_read_blockchains"),
         (Blockchain, "verify_chunk can_connect get_chainwork bits_to_target target_to_bits"),
         (interface, "get_block_headers get_server_peers _process_header_at_tip"),
         (electrum.network.Network, "blockchain"),
@@ -449,6 +507,7 @@ def _patch() -> None:
     blockchain.serialize_header = serialize_header
     blockchain.deserialize_header = deserialize_header
     blockchain.hash_raw_header = hash_raw_header  # used by blockchain.hash_header
+    blockchain.BlockchainManager._read_blockchains = _wrap_read_blockchains(blockchain.BlockchainManager._read_blockchains)
     Blockchain.verify_chunk = verify_chunk
     Blockchain.can_connect = can_connect
     Blockchain.get_chainwork = get_chainwork

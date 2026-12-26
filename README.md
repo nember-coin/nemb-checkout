@@ -162,6 +162,8 @@ storage (HPOS) and with a persistent object cache.
 - By default the daemon uses the project's two ElectrumX servers and never the ones that
   a server recommends. To use only your own, set `NEMB_SERVER=host:50002:s` and
   `NEMB_ONESERVER=true` in `.env`.
+- Keep the server's clock right (NTP). Like the Nember node, the daemon refuses blocks that
+  are more than 12 minutes ahead of it.
 - The checkout sees a payment within seconds. Nember Wallet shows it with the
   next block. If 20 or more orders in a row stay unpaid, use Settings,
   "Search deeper" in the wallet to find later payments.

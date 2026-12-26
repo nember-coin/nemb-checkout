@@ -78,9 +78,14 @@ else:
     check("payment made during the outage is found", wait_status(a[0], "complete", 60)[0] == "complete", brief(a[0]))
     y = until(lambda: (z := inv(3, s))[1] and z, 40); check("new orders work again", y)
     run("docker", "stop", "-t", "5", P+"-nemb-1"); pay(b[1], 2*N, 1); run("docker", "start", P+"-nemb-1"); check("paid while the daemon was off", wait_status(b[0], "complete", 60)[0] == "complete", brief(b[0]))
-    c = inv(4, s); x = sh("./backup.sh", W); check("backup", x.returncode == 0 and "Saved" in x.stdout, x.stdout+x.stderr[-500:]); file = x.stdout.split("Saved ")[-1].split(". Keep")[0]
+    c = inv(4, s)
+    for name, where in (("at the end", "seek=$((s-3))"), ("in the middle", "seek=9")):
+        e = inv(1, s); run("docker", "stop", "-t", "5", P+"-nemb-1")
+        x = run("docker", "run", "--rm", "-v", P+"_nemb_data:/d", "alpine", "sh", "-c", f"f=/d/nember/blockchain_headers; s=$(($(stat -c %s $f)/120)); dd if=/dev/zero of=$f bs=120 count=3 {where} conv=notrunc"); check("headers damaged "+name, x.returncode == 0, x.stderr)
+        run("docker", "start", P+"-nemb-1"); pay(e[1], N, 1); check("repaired, and the payment is found", wait_status(e[0], "complete", 60)[0] == "complete", brief(e[0]))
+    x = sh("./backup.sh", W); check("backup", x.returncode == 0 and "Saved" in x.stdout, x.stdout+x.stderr[-500:]); file = x.stdout.split("Saved ")[-1].split(". Keep")[0]
     up = until(lambda: "HTTP" not in q("GET", "/manage/policies"), 60); check("works after the backup", up)
-    check("wrong backup file changes nothing", sh("./restore.sh", "README.md", "--yes").returncode != 0 and st(c[0]).get("status") == "pending")
+    check("wrong backup file changes nothing", sh("./restore.sh", "README.md", "--yes").returncode != 0 and sh("sh", "-c", f"tar czf {W}/other.tar.gz README.md && ./restore.sh {W}/other.tar.gz --yes").returncode != 0 and st(c[0]).get("status") == "pending")
     sh("docker", "compose", "rm", "-sf", "backend", "worker", "nemb", "database", "proxy", "renderer"); x = run("docker", "volume", "rm", *(f"{P}_{v}" for v in ("dbdata", "datadir", "nemb_data", "caddy_data"))); check("everything lost", x.returncode == 0, x.stderr)
     x = sh("./restore.sh", file, "--yes"); check("restore", x.returncode == 0 and "Restored" in x.stdout, x.stdout+x.stderr[-500:]); sh("docker", "compose", "up", "-d")
     until(lambda: "HTTP" not in q("GET", "/manage/policies"), 90); check("open order is back", st(c[0]).get("status") == "pending", st(c[0]))

@@ -1,5 +1,5 @@
 """Checks for electrum_nemb: run inside the image. Uses the headers the mainnet daemon has verified."""
-import sys, copy
+import sys, copy, pathlib, tempfile, time
 sys.path.insert(0, "/home/electrum/site/daemons")
 import electrum_nemb as n
 from electrum import bitcoin, blockchain as b, bip32, bip21
@@ -33,6 +33,16 @@ check("old header alone refused", not n.can_connect(Chain(999), hdr(1000)))
 try: n.verify_chunk(Chain(-1), 0, raw[:2015*S]); check("short old chunk refused", False)
 except InvalidHeader: check("short old chunk refused", True)
 i = len(known); n.verify_chunk(Chain(last), i, raw[i*2016*S:(i+1)*2016*S]); check("first chunk after the known blocks accepted", True)
+past = [hdr(h) for h in range(tip-11, tip)]; middle = sorted(h["timestamp"] for h in past)[5]
+for name, t, good in (("in the middle of the last 11 refused", middle, False), ("just after it accepted", middle+1, True), ("10 minutes ahead accepted", time.time()+600, True), ("15 minutes ahead refused", time.time()+900, False)):
+    try: n._check_time({"timestamp": int(t), "block_height": tip}, past); r = True
+    except InvalidHeader: r = False
+    check("block time " + name, r == good)
+with tempfile.TemporaryDirectory() as d:
+    d = pathlib.Path(d); f = d/"blockchain_headers"; (d/"forks").mkdir()
+    for name, data, left in (("undamaged file", raw, tip+1), ("empty headers at the end", raw[:-5*S]+bytes(5*S), tip-4), ("half a header", raw[:-50], tip), ("damage in old headers", raw[:30000*S]+bytes(S)+raw[30001*S:], 30000//2016*2016), ("damaged first header", bytes(S)+raw[S:], 0), ("empty file", b"", 0)):
+        f.write_bytes(data); (d/"forks"/"fork2_9_1_2").write_bytes(b"x"); n.repair_headers(d)
+        check(f"header file: {name}", f.read_bytes() == raw[:left*S] and not list((d/"forks").iterdir()))
 if "--all" in sys.argv:  # compute the work of every block, about 4 ms each
     n.verify_mix([hdr(h) for h in range(1, tip+1)]); check(f"full work of all {tip} blocks", True)
 check("N address accepted", bitcoin.is_address(bitcoin.hash160_to_p2pkh(bytes(20))) and bitcoin.hash160_to_p2pkh(bytes(20))[0] == "N")

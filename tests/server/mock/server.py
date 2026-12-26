@@ -9,7 +9,7 @@ if __name__=='__main__':
     txs={}; hist={}; clients=set(); st={'down':False}
     def past(): return [b.deserialize_header(hdrs[h],h) for h in range(max(0,len(hdrs)-181),len(hdrs))]
     def add(merkle=None,ts=None):
-        h=len(hdrs); raw,r=M.mine(hashes[-1],h,merkle or os.urandom(32),ts or int(time.time()),n.next_bits(past()))
+        h=len(hdrs); raw,r=M.mine(hashes[-1],h,merkle or os.urandom(32),ts or max(int(time.time()),sorted(x['timestamp'] for x in past()[-11:])[min(len(hdrs),11)//2]+1),n.next_bits(past()))
         hdrs.append(raw);hashes.append(r)
     S='/state/chain.json'; t=time.time()
     if os.path.exists(S):  # remember the chain when the container restarts
