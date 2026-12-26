@@ -103,7 +103,8 @@ marks the order as paid when the payment is complete.
    General, with the currency position "Right with space". For prices in another
    currency, set a rate first (see Prices).
 4. In the store's checkout settings leave the creation of invoices without a login
-   (anonymous invoices) on. The shop has no login on the checkout server.
+   (anonymous invoices) on. The shop has no login on the checkout server. Turn the
+   question for an email off, because the shop has asked for it already.
 5. Buy something from yourself and check that the order becomes "Processing".
 
 What happens to an order:
@@ -124,8 +125,8 @@ when the customer returns, and on a schedule for up to 14 days. To check at once
 the order and choose "Check NEMB payment" under Order actions.
 
 WooCommerce cancels unpaid orders after "Hold stock" (60 minutes by default, under
-Products, Inventory). Keep the expiration of invoices shorter than that. For small
-prices in NEMB set the number of decimals under General so that nothing is rounded away.
+Products, Inventory). Set it longer than the expiration of invoices, for example 90
+minutes with an expiration of 60. For small prices in NEMB set the number of decimals under General so that nothing is rounded away.
 
 Refunds are not automatic: send the NEMB back from your wallet. A shop on the same
 private network as the checkout server must be added to the allowed internal hosts
