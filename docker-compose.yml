@@ -1,0 +1,138 @@
+name: nemb-checkout
+
+x-backend: &backend
+  build: { context: ., target: backend }
+  image: nemb-checkout-backend
+  restart: unless-stopped
+  depends_on:
+    database: { condition: service_healthy }
+    redis: { condition: service_started }
+    renderer: { condition: service_started }
+    nemb: { condition: service_started }
+  environment: &backend-env
+    BITCART_ENV: production
+    BITCART_CRYPTOS: nemb
+    NEMB_HOST: nemb
+    NEMB_NETWORK: ${NEMB_NETWORK:-mainnet}
+    DB_HOST: database
+    DB_PORT: 5432
+    DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    REDIS_URL: redis://redis:6379/0
+    RENDERER_SOCKET: /run/renderer/renderer.sock
+    BITCART_DATADIR: /datadir
+    BITCART_BACKUPS_DIR: /backups
+    BITCART_VOLUMES: /datadir /backups
+    BITCART_BACKEND_PLUGINS_DIR: /datadir/plugins/backend
+    BITCART_ADMIN_PLUGINS_DIR: /datadir/plugins/admin
+    BITCART_STORE_PLUGINS_DIR: /datadir/plugins/store
+    BITCART_DOCKER_PLUGINS_DIR: /datadir/plugins/docker
+    BITCART_API_WORKERS: 2
+    BITCART_HOST: ${SITE_HOST}
+    BITCART_BACKEND_ROOTPATH: /api
+    BITCART_ADMIN_HOST: ${SITE_HOST}
+    BITCART_ADMIN_ROOTPATH: /admin
+    BITCART_CHECKOUT_URL: ${SITE_URL}
+    BITCART_REVERSEPROXY: none
+    BITCART_HTTPS_ENABLED: ${HTTPS_ENABLED:-true}
+    FORWARDED_ALLOW_IPS: 172.16.0.0/12
+    UPDATE_URL: ""
+  volumes:
+    - datadir:/datadir
+    - backups:/backups
+    - renderer_socket:/run/renderer:ro
+
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${BIND_IP:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${BIND_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+
+  backend:
+    <<: *backend
+    command: just prod-api-up
+
+  worker:
+    <<: *backend
+    command: just worker
+
+  # Watches the chain. Holds only the extended public keys that you add in the admin panel.
+  nemb:
+    build: { context: ., target: daemon }
+    image: nemb-checkout-daemon
+    restart: unless-stopped
+    environment:
+      NEMB_NETWORK: ${NEMB_NETWORK:-mainnet}
+      NEMB_SERVER: ${NEMB_SERVER:-}
+      NEMB_ONESERVER: ${NEMB_ONESERVER:-false}
+      NEMB_FEE_POLICY: feerate:1000000
+    volumes:
+      - nemb_data:/data
+
+  admin:
+    image: bitcart/bitcart-admin:stable@sha256:617bb7ec3e1569046ca53c83273778bb040cdd17db56ced1e5156977f701bb04
+    restart: unless-stopped
+    command: yarn start
+    environment:
+      BITCART_ADMIN_ROOTPATH: /admin
+      BITCART_ADMIN_API_URL: ${SITE_URL}/api
+      BITCART_ADMIN_SERVER_API_URL: http://backend:8000
+      BITCART_STORE_HOST: ${SITE_HOST}
+
+  store:
+    image: bitcart/bitcart-store:stable@sha256:d2f9516b35566347332a7704d701e75a988616db8478bcb222493ed363460600
+    restart: unless-stopped
+    command: yarn start
+    environment:
+      BITCART_STORE_API_URL: ${SITE_URL}/api
+      BITCART_STORE_SERVER_API_URL: http://backend:8000
+      BITCART_ADMIN_HOST: ${SITE_HOST}/admin
+      BITCART_ADMIN_ROOTPATH: /admin
+
+  checkout:
+    image: bitcart/bitcart-checkout:stable@sha256:ef02166405da0c159c9b393a829fac59a54c489da2fa5d2cbf46a097c73bb8be
+    restart: unless-stopped
+    environment:
+      BITCART_API_URL: ${SITE_URL}/api
+      BITCART_CHECKOUT_URL: ${SITE_URL}
+
+  renderer:
+    image: bitcart/bitcart-renderer:stable@sha256:9dc15ee45486c0aa296f6db7b12106c01c06de84ffc0da0cf4e5111e5e08c8b9
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    pids_limit: 64
+    mem_limit: 64m
+    volumes:
+      - renderer_socket:/run/renderer
+
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bitcart
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+
+volumes:
+  datadir:
+  backups:
+  renderer_socket:
+  nemb_data:
+  dbdata:
+  caddy_data:

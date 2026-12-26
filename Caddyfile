@@ -1,0 +1,15 @@
+{$SITE_ADDRESS} {
+	handle_path /api/* {
+		reverse_proxy backend:8000
+	}
+	@checkout path /i/* /refunds/* /checkout/* /embed/* /modal/bitcart.js
+	handle @checkout {
+		reverse_proxy checkout:80
+	}
+	handle /admin* {
+		reverse_proxy admin:4000
+	}
+	handle {
+		reverse_proxy store:3000
+	}
+}
