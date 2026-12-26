@@ -54,6 +54,23 @@ rate feed for NEMB. To show prices in another currency, set your own rate in
 the store's rate rules, for example `NEMB_EUR = <your rate>`. Without a rule an
 invoice in another currency offers no way to pay with NEMB.
 
+## WooCommerce
+
+The "Bitcart for WooCommerce" plugin (1.0.6, by the Bitcart project) was tested
+with WordPress 7.2 and WooCommerce 11.4. A payment marks the order as paid, with
+these limits:
+
+- It does not work with the block checkout that WooCommerce uses by default.
+  Put the shortcode `[woocommerce_checkout]` on the checkout page instead.
+- **It does not send your shop's currency.** An order of 10 EUR becomes an
+  invoice of 10 in the currency of your Bitcart store. Set both to the same
+  currency, or use the plugin only in a shop with prices in NEMB.
+- API URL is `https://pay.example.com/api`, admin URL is
+  `https://pay.example.com`, without a slash at the end.
+- The checkout only notifies shops with a public address. For a shop in your
+  own network, add its host name to `allowed_internal_hosts` in the server
+  policies.
+
 ## Update and backup
 
 - Images and libraries are pinned to exact versions. Update only to a version
