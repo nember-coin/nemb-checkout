@@ -51,25 +51,59 @@ Then, right away:
 
 Set the store currency to `NEMB` and prices are in NEMB. There is no exchange
 rate feed for NEMB. To show prices in another currency, set your own rate in
-the store's rate rules, for example `NEMB_EUR = <your rate>`. Without a rule an
-invoice in another currency offers no way to pay with NEMB.
+the store's rate rules, for example 0.5 EUR for 1 NEMB. Keep both lines, the
+first one is needed for everything else:
+
+```
+X_X = coingecko(X_X)
+NEMB_EUR = 0.5
+```
+
+You have to update this rate yourself. Without a rule an invoice in another
+currency offers no way to pay with NEMB.
+
+## Late payments
+
+An invoice is open for 15 minutes by default. When it expires unpaid, Bitcart
+gives its address to a later invoice. A customer who pays an expired invoice can
+then pay for somebody else's order. Set a longer expiration in the store's
+checkout settings, for example 60 minutes, and check the payments before you
+send something valuable.
 
 ## WooCommerce
 
-The "Bitcart for WooCommerce" plugin (1.0.6, by the Bitcart project) was tested
-with WordPress 7.2 and WooCommerce 11.4. A payment marks the order as paid, with
-these limits:
+The plugin in [`woocommerce/`](woocommerce/) adds NEMB to a WooCommerce shop. It
+works with the block checkout and the classic one, sends the shop's currency and
+marks the order as paid when the payment is complete.
 
-- It does not work with the block checkout that WooCommerce uses by default.
-  Put the shortcode `[woocommerce_checkout]` on the checkout page instead.
-- **It does not send your shop's currency.** An order of 10 EUR becomes an
-  invoice of 10 in the currency of your Bitcart store. Set both to the same
-  currency, or use the plugin only in a shop with prices in NEMB.
-- API URL is `https://pay.example.com/api`, admin URL is
-  `https://pay.example.com`, without a slash at the end.
-- The checkout only notifies shops with a public address. For a shop in your
-  own network, add its host name to `allowed_internal_hosts` in the server
-  policies.
+1. Make a zip of the folder `woocommerce/nemb-checkout-woocommerce` and upload it
+   in WordPress under Plugins, "Add Plugin", "Upload Plugin". Activate it.
+2. Under WooCommerce, Settings, Payments, open "Nember (NEMB)". Enter the address
+   of your checkout server and the store ID from its admin panel.
+3. For prices in NEMB, choose the currency "Nember" under WooCommerce, Settings,
+   General, with the currency position "Right with space". For prices in another
+   currency, set a rate first (see Prices).
+4. Buy something from yourself and check that the order becomes "Processing".
+
+What happens to an order:
+
+| Payment | Order |
+| --- | --- |
+| Not paid | Pending. The customer can pay again with a new invoice |
+| Seen, waiting for confirmations | On hold |
+| Complete, right amount and currency | Processing or completed |
+| Expired with a part paid, or not confirmed in time | On hold with a note |
+| Complete, but the order total has changed | On hold with a note |
+
+The shop never trusts a notification by itself. It asks the checkout server about
+the invoices that it created. If a notification is lost, the shop checks again
+when the customer returns, and on a schedule for about half a day.
+
+Refunds are not automatic: send the NEMB back from your wallet. A shop on the same
+private network as the checkout server must be added to the allowed internal hosts
+in the server's policies, otherwise Bitcart does not send notifications to it.
+
+Tested with WordPress 7.2, WooCommerce 11.4 and PHP 8.3.
 
 ## Update and backup
 
