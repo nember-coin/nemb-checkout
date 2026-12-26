@@ -26,13 +26,20 @@ cp .env.example .env       # set your domain and DB_PASSWORD
 docker compose up -d --build
 ```
 
+Caddy gets the HTTPS certificate itself, usually within a minute. If the page
+does not open, check the domain and ports 80 and 443, then see
+`docker compose logs proxy`.
+
 Then, right away:
 
 1. Open `https://your-domain/admin/register` and create the first account. **It
    becomes the administrator, so do this before anyone else can.** Registration
    closes after it. Turn on two-factor login in the profile.
-2. Wallets: add a wallet with currency `nemb` and your `xpub`.
-3. Stores: create a store with that wallet.
+2. Wallets: add a wallet with currency `nemb` and paste your `xpub`. Do not use
+   the "+" button in that field: it makes a new wallet whose secret is kept on
+   the server.
+3. Stores: create a store with that wallet and choose `NEMB` as the default
+   currency (the form starts with USD).
 4. In the store's checkout settings choose how many confirmations to wait for.
    The default is 0, which means that an unconfirmed payment is accepted.
    Wait for more before you send goods, especially for larger amounts.
@@ -63,6 +70,10 @@ invoice in another currency offers no way to pay with NEMB.
 - The checkout sees a payment within seconds. Nember Wallet shows it with the
   next block. If more than 20 orders in a row stay unpaid, use Settings,
   "Search deeper" in the wallet to find later payments.
+- Browsers remember that your domain uses HTTPS (HSTS, one year), so the domain
+  cannot go back to plain HTTP.
+- The admin panel and the web shop load fonts and icons from Google and
+  jsDelivr. The payment page does not.
 - You are responsible for the tax and legal rules that apply to your shop.
 
 ## How it works

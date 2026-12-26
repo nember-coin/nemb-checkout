@@ -27,3 +27,12 @@ def add(path, key, value):
 
 add("/app/api/ext/moneyformat/currencies.json", "NEMB", 8)
 add("/app/api/ext/blockexplorer/explorers.json", "nemb", {"mainnet": "https://explorer.nember.org/tx/{}"})
+
+# The admin panel offers only currencies that have an exchange rate feed. NEMB has none, so list NEMB
+# itself and common currencies for shops that set their own rate.
+registry = pathlib.Path("/app/api/services/plugin_registry.py")
+text = registry.read_text()
+old = 's.union({"SATS"})'
+assert text.count(old) == 1, f"Bitcart changed, not found: {old!r}"
+currencies = "NEMB AUD BRL CAD CHF CNY CZK DKK EUR GBP HUF INR JPY KRW MXN NOK NZD PLN RON SEK TRY UAH USD ZAR".split()
+registry.write_text(text.replace(old, f"s.union({set(currencies)!r})"))

@@ -1,4 +1,7 @@
 {$SITE_ADDRESS} {
+	# Browsers use HTTPS only after the first visit. The login token is never sent in the clear.
+	header Strict-Transport-Security "max-age=31536000"
+
 	handle_path /api/* {
 		reverse_proxy backend:8000
 	}
@@ -7,6 +10,8 @@
 		reverse_proxy checkout:80
 	}
 	handle /admin* {
+		# Other sites must not show the admin panel in a frame.
+		header Content-Security-Policy "frame-ancestors 'self'"
 		reverse_proxy admin:4000
 	}
 	handle {

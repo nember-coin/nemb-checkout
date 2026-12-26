@@ -34,7 +34,8 @@ x-backend: &backend
     BITCART_CHECKOUT_URL: ${SITE_URL}
     BITCART_REVERSEPROXY: none
     BITCART_HTTPS_ENABLED: ${HTTPS_ENABLED:-true}
-    FORWARDED_ALLOW_IPS: 172.16.0.0/12
+    # Only the proxy can reach the backend, and Docker may pick any private network.
+    FORWARDED_ALLOW_IPS: "*"
     UPDATE_URL: ""
   volumes:
     - datadir:/datadir
