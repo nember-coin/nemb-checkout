@@ -31,12 +31,14 @@ the license, which asks you to keep the copyright notice.
 ## Start
 
 ```sh
-git clone https://github.com/nember-coin/nemb-checkout.git
+git clone --branch v0.1.0 https://github.com/nember-coin/nemb-checkout.git
 cd nemb-checkout
 ./setup.sh
 ```
 
-It asks for your domain, your email and a password, the `xpub` of your wallet and the name of your
+(`git` says something about a "detached HEAD". That is normal: it means that you have exactly this version.)
+
+`setup.sh` asks for your domain, your email and a password, the `xpub` of your wallet and the name of your
 shop. Then it makes the administrator account, the wallet and the store, opens the server to the
 internet and shows the store ID for WooCommerce. If something goes wrong, run it again: it keeps
 what is already there. The administrator account can be made only on the server itself, and nobody
@@ -208,8 +210,8 @@ The plugin in [`woocommerce/`](woocommerce/) adds NEMB to a WooCommerce shop. It
 works with the block checkout and the classic one, sends the shop's currency and
 marks the order as paid when the payment is complete.
 
-1. Make a zip of the folder `woocommerce/nemb-checkout-woocommerce` and upload it
-   in WordPress under Plugins, "Add Plugin", "Upload Plugin". Activate it.
+1. Download `nemb-checkout-woocommerce-0.1.0.zip` from the
+   [release](https://github.com/nember-coin/nemb-checkout/releases) and upload it in WordPress under Plugins, "Add Plugin", "Upload Plugin". Activate it.
 2. Under WooCommerce, Settings, Payments, open "Nember (NEMB)", tick
    "Accept NEMB" and enter the address of your checkout server and the store ID from its admin panel.
 3. For prices in NEMB, choose the currency "Nember" under WooCommerce, Settings,
@@ -349,8 +351,10 @@ computes the work of every block again, which takes a minute or a few:
 docker compose exec -T nemb python - --all < tests/test_electrum_nemb.py
 ```
 
-`tests/server/run.sh` runs the whole server against a pretend NEMB server, and
-`tests/woocommerce/run.sh` does the same for the plugin.
+`tests/server/run.sh` runs the whole server against a pretend NEMB server (parts: `payments`, `trouble`,
+`shop`, `login`, `limits`), and `tests/woocommerce/run.sh` tests the plugin in a real WooCommerce shop.
+
+`tools/plugin-zip.sh` makes the zip of the plugin for a release.
 
 MIT license, Copyright (c) 2026 Nember developers. Bitcart and Electrum are MIT licensed. emberpow and `nemb/pow/crypto` are
 Apache-2.0.
