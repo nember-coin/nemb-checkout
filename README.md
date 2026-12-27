@@ -91,6 +91,53 @@ When the checkout has no connection to a NEMB server, new invoices offer no way 
 Payments to invoices that are already open are found when the connection is back, if
 the invoice has not expired by then.
 
+## Without WooCommerce
+
+You do not need a web shop to accept NEMB.
+
+### Send a payment link
+
+1. In the admin panel open Invoices, "New invoice". Enter the price and choose the store.
+   Under "Order" you can write what it is for. "Invoice expiration" is the time to pay in
+   minutes, for example 1440 for one day. Without it the setting of the store counts.
+2. The copy button in the list copies the ID of the invoice. The link for the customer is
+   `https://your-domain/i/ID`. Send it by email or in a chat.
+3. Wait until the invoice is `complete`, then deliver. `paid` means that the payment has
+   been seen but does not have enough confirmations yet.
+
+Everybody who has the link can see the invoice, also the email, address and notes in it.
+
+### Use the built-in shop
+
+Your domain opens a small shop. Add things to it in the admin panel under Products. The
+quantity goes down when a payment is complete, and -1 means unlimited. The customer fills
+the cart, can leave an email, an address and notes, and pays on the same page. You find the
+address and notes under Invoices, with the arrow at the start of the row.
+
+- **Compare the price before you deliver.** The customer's browser sends the total to the
+  server and Bitcart does not compare it with the prices of the products. Somebody can make
+  an invoice for your product with a lower price and pay that. Check the price and the
+  products of every order. The WooCommerce plugin does not have this problem, because it
+  compares the payment with the order.
+- The shop tells the customer "Success!" when it sees the payment. Deliver only when the
+  invoice is `complete`.
+- Things in an unpaid invoice are not reserved. Two customers can pay for the last one.
+
+### Your own site, game or bot
+
+Create an invoice with the API, send the customer to `/i/ID` and ask for the status:
+
+```sh
+curl https://your-domain/api/invoices -H "Content-Type: application/json" \
+  -d '{"store_id": "STORE_ID", "price": "0.5", "currency": "NEMB", "order_id": "7"}'
+curl https://your-domain/api/invoices/ID
+```
+
+Create the invoice on your server, not in the browser, and remember its ID and price. With a
+`notification_url` the checkout tells your server when the status changes. Anybody can send
+such a message, so always ask for the invoice yourself and deliver only when it is `complete`
+and the price is right.
+
 ## WooCommerce
 
 The plugin in [`woocommerce/`](woocommerce/) adds NEMB to a WooCommerce shop. It
