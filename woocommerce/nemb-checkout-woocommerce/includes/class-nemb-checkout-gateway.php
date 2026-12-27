@@ -138,6 +138,7 @@ class Nemb_Checkout_Gateway extends WC_Payment_Gateway {
 			wc_add_notice( $notice, 'error' );
 			return array( 'result' => 'failure' );
 		}
+		Nemb_Checkout_Orders::remember_customer( $order_id );
 		return array(
 			'result'   => 'success',
 			'redirect' => $redirect,

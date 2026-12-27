@@ -16,6 +16,7 @@ class Nemb_Checkout_Orders {
 	const RESUME_OPTION = 'nemb_checkout_resume';
 	const CHECK_FOR     = 14 * DAY_IN_SECONDS;
 	const BUSY          = 2;
+	const SESSION       = 'nemb_checkout_orders';
 
 	public static function init() {
 		add_action( 'woocommerce_api_nemb_checkout', array( __CLASS__, 'handle_notification' ) );
@@ -33,7 +34,18 @@ class Nemb_Checkout_Orders {
 	 * a guest in another browser has to enter the email of the order.
 	 */
 	public static function always_verify_email( $seconds, $order = null ) {
-		return $order instanceof WC_Order && self::invoices( $order ) ? 0 : $seconds;
+		if ( ! $order instanceof WC_Order || ! self::invoices( $order ) || ( WC()->session && in_array( $order->get_id(), (array) WC()->session->get( self::SESSION, array() ), true ) ) ) {
+			return $seconds;
+		}
+		return 0;
+	}
+
+	/** The browser that went to the payment page can see its order when it comes back. */
+	public static function remember_customer( $order_id ) {
+		if ( WC()->session ) {
+			$known = array_diff( (array) WC()->session->get( self::SESSION, array() ), array( $order_id ) );
+			WC()->session->set( self::SESSION, array_slice( array_merge( $known, array( (int) $order_id ) ), -10 ) );
+		}
 	}
 
 	/** Anyone with the invoice link can read this address, so it has its own key, not the order key. */

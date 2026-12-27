@@ -9,7 +9,7 @@ API = "http://127.0.0.1:8000"
 TTY = sys.stdin.isatty()
 
 
-def call(path, data, token=None, method="POST"):
+def call(path, data=None, token=None, method="POST"):
     headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})}
     body = None if data is None else json.dumps(data).encode()
     request = urllib.request.Request(API + path, body, headers, method=method)
@@ -60,6 +60,10 @@ print("Administrator created." if created else "This administrator exists alread
 if not token:  # the account asks for a second factor
     print("Add the wallet and the store in the admin panel.")
     sys.exit()
+
+if not created and call("/wallets", None, token, "GET")[1].get("result"):
+    print("A wallet is there already. Change it in the admin panel.")
+    finish()
 
 print("Next: the key for a shop from your wallet. It starts with xpub. Never type your recovery words here.")
 key = ask("Key (xpub...), or Enter to add it later: ")

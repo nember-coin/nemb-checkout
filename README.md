@@ -20,8 +20,8 @@ the license, which asks you to keep the copyright notice.
 - A server with Docker and the Docker Compose plugin, 2 GB of memory and about 5 GB
   of free disk space. Images exist for x86-64 and ARM64. It was tested on x86-64.
 - A domain name that points to the server, with ports 80 and 443 open. Do this before
-  the last command under Start, otherwise the first certificate requests fail and Caddy
-  has to wait before it tries again.
+  you start, otherwise the first certificate requests fail and Caddy has to wait before it
+  tries again.
 - The extended public key (starts with `xpub`) of a NEMB wallet that uses
   standard `N...` addresses. In Nember Wallet it is under Settings, "Key for a
   shop". Use a separate wallet for the shop: whoever has the key can see all its
@@ -32,16 +32,14 @@ the license, which asks you to keep the copyright notice.
 ```sh
 git clone https://github.com/nember-coin/nemb-checkout.git
 cd nemb-checkout
-cp .env.example .env       # then open .env and set your domain and DB_PASSWORD
-docker compose up -d --build backend worker
-docker compose exec backend python create_admin.py   # your email and a password
-docker compose up -d
+./setup.sh
 ```
 
-`up -d --build backend worker` starts only the inside of the server. Nobody can reach it from
-the internet until the last command, so the administrator account is surely yours.
-Nobody else can register after that. If `create_admin.py` says that the server is not
-ready, wait a minute and repeat it.
+It asks for your domain, your email and a password, the `xpub` of your wallet and the name of your
+shop. Then it makes the administrator account, the wallet and the store, opens the server to the
+internet and shows the store ID for WooCommerce. If something goes wrong, run it again: it keeps
+what is already there. Nobody can reach the server before your account exists, and nobody else can
+register after that.
 
 Caddy gets the HTTPS certificate itself, usually within a minute. If the page
 does not open, check the domain and ports 80 and 443, then see
@@ -55,22 +53,34 @@ Then open `https://your-domain/admin`:
    `docker compose exec redis sh -c 'redis-cli --scan --pattern "login:rate:*" | xargs -r redis-cli del'`
    Behind Cloudflare or another proxy, all visitors can look like one address to the server,
    and then a stranger's wrong passwords stop your login as well.
-2. Wallets: add a wallet with currency `nemb` and paste your `xpub`. The server
+2. Make a small test payment to yourself and check that it reaches your wallet.
+
+Use one `xpub` on one server only. Two servers with the same key give the same
+addresses to different customers.
+
+### By hand
+
+`setup.sh` does the same as this:
+
+1. `cp .env.example .env`, then set your domain and `DB_PASSWORD` in `.env`.
+2. `docker compose up -d --build backend worker`
+3. `docker compose exec backend python create_admin.py`
+4. `docker compose up -d`
+
+If you gave no `xpub`, or want another store, use the admin panel:
+
+1. Wallets: add a wallet with currency `nemb` and paste your `xpub`. The server
    refuses seeds and private keys. The "+" button in that field does not work here
    on purpose, because it would make a wallet whose seed has been on the server.
-3. Stores: create a store with that wallet and choose `NEMB` as the default
+2. Stores: create a store with that wallet and choose `NEMB` as the default
    currency (the form starts with USD).
-4. The checkout settings of the store:
+3. The checkout settings of the store. `setup.sh` sets 60 minutes and no email:
    - Confirmations: 10 by default, which is about 10 minutes, and 10 is the most.
      With 0 an order counts as paid before the payment is in a block, and such a
      payment can still disappear. Use fewer only for small amounts.
    - Expiration: 15 minutes by default. 60 is safer, see Late payments.
    - The checkout asks the customer for an email by default. Turn that off if you do
      not need it.
-5. Make a small test payment to yourself and check that it reaches your wallet.
-
-Use one `xpub` on one server only. Two servers with the same key give the same
-addresses to different customers.
 
 ## Security
 
@@ -197,8 +207,7 @@ marks the order as paid when the payment is complete.
    General, with the currency position "Right with space". For prices in another
    currency, set a rate first (see Prices).
 4. In the store's checkout settings leave the creation of invoices without a login
-   (anonymous invoices) on. The shop has no login on the checkout server. Turn the
-   question for an email off, because the shop has asked for it already.
+   (anonymous invoices) on. The shop has no login on the checkout server.
 5. Buy something from yourself and check that the order becomes "Processing".
 
 What happens to an order:
@@ -209,7 +218,7 @@ What happens to an order:
 | Seen, waiting for confirmations | On hold |
 | Complete, right amount and currency | Processing, or Completed when there is nothing to ship |
 | Complete, but too much was sent | The same, with a note |
-| Expired with a part paid, or not confirmed in time | On hold with a note |
+| Expired with a part paid, or not confirmed in time | On hold with a note. The stock does not change until you accept the order |
 | Complete, but the order total has changed | On hold with a note |
 | Complete after the order was cancelled | Processing or Completed |
 
@@ -217,6 +226,13 @@ The shop never trusts a notification by itself. It asks the checkout server abou
 the invoices that it created. If a notification is lost, the shop checks again
 when the customer returns, and on a schedule for up to 14 days. To check at once, open
 the order and choose "Check NEMB payment" under Order actions.
+
+If you change the address of the checkout server, the shop still accepts payments to invoices of the
+previous one for 14 days. If somebody broke into the previous server or its domain is no longer yours,
+turn "Previous server" off in the settings of the plugin.
+
+The link of an invoice also contains the link back to the order. Without the browser that made the
+order, WooCommerce asks for the email of the order before it shows the address of the buyer.
 
 WooCommerce cancels unpaid orders after "Hold stock" (60 minutes by default, under
 Products, Inventory). Set it longer than the expiration of invoices, for example 90

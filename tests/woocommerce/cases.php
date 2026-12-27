@@ -71,7 +71,7 @@ foreach ( array( 'pending', 'cancelled' ) as $s ) { $o = mk(); pay( $o ); if ( '
 fresh( $o )->update_status( 'processing' ); ok( 'accepted by the shop: stock goes down', 49 === $stock( $o ) );
 $o = mk(); pay( $o ); setinv( ids( $o )[0], array( 'status' => 'paid' ) ); sy( $o ); ok( 'full payment seen: stock goes down', 49 === $stock( $o ) );
 $grace = function ( $o ) { return apply_filters( 'woocommerce_order_email_verification_grace_period', 600, fresh( $o ), 'order-received' ); };
-ok( 'order key alone does not show the address', 0 === $grace( $o ) && 600 === $grace( mk() ) );
+ok( 'order key alone does not show the address', 600 === $grace( $o ) && 600 === $grace( mk() ) && null === WC()->session->set( 'nemb_checkout_orders', array() ) && 0 === $grace( $o ) );
 $call = function ( $o ) { return json_decode( wp_remote_retrieve_body( wp_remote_get( Nemb_Checkout_Orders::notification_url( fresh( $o ) ), array( 'timeout' => 60 ) ) ), true ); };
 $o = mk(); pay( $o ); $i = ids( $o )[0]; setinv( $i, array( 'status' => 'complete' ) ); $r = $call( $o ); ok( 'notification over HTTP pays the order', array( 'ok' => true ) === $r && 'processing' === st( $o ), $r );
 as_unschedule_all_actions( 'nemb_checkout_check_order', array( $o ) ); ev0(); for ( $n = 0; $n < 5; $n++ ) { $r = $call( $o ); } $p = planned( $o );
