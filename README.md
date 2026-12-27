@@ -183,7 +183,8 @@ the order and choose "Check NEMB payment" under Order actions.
 
 WooCommerce cancels unpaid orders after "Hold stock" (60 minutes by default, under
 Products, Inventory). Set it longer than the expiration of invoices, for example 90
-minutes with an expiration of 60. For small prices in NEMB set the number of decimals under General so that nothing is rounded away.
+minutes with an expiration of 60. For small prices in NEMB set the number of decimals
+under General so that nothing is rounded away.
 
 Refunds are not automatic: send the NEMB back from your wallet. A shop on the same
 private network as the checkout server must be added to the allowed internal hosts
@@ -191,6 +192,8 @@ in the server's policies, otherwise Bitcart does not send notifications to it.
 
 Tested with WordPress 7.2, WooCommerce 11.4 and PHP 8.3, with and without the new order
 storage (HPOS) and with a persistent object cache.
+
+WordPress does not update this plugin by itself. To update it, upload the new zip the same way.
 
 ## Update and backup
 
@@ -208,6 +211,22 @@ storage (HPOS) and with a persistent object cache.
 - Your coins depend only on your wallet's seed, which is not on the server.
 - Images and Python code are pinned to exact versions. Update only to a version
   of this package that was tested, and make a backup first.
+
+## Not tested yet
+
+Purchases, payments, network failures, backup and restore were tested with this version,
+in a closed NEMB test network and partly with a real domain and certificate. These things
+were not:
+
+- A server that is open to the internet directly on ports 80 and 443. The test with a real
+  domain went through a tunnel.
+- Emails to customers. Bitcart can send them when you set up a mail server.
+- An update to a newer version of Bitcart. Stay on the versions that this package pins.
+- ARM64 servers.
+- The plugin with other PHP versions than 8.3. For 7.4 and 8.5 only the syntax was checked.
+
+Nobody outside the project has done a security audit. Start with small amounts, and tell us
+if something does not work.
 
 ## Good to know
 
