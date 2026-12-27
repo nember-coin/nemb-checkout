@@ -8,6 +8,7 @@
  * Requires Plugins: woocommerce
  * WC requires at least: 9.0
  * WC tested up to: 11.4
+ * Update URI: https://github.com/nember-coin/nemb-checkout
  * License: MIT
  * Text Domain: nemb-checkout-woocommerce
  *
