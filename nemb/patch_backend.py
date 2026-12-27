@@ -57,3 +57,38 @@ replace(
     head,
     head + '        raise HTTPException(422, "Make the wallet in Nember Wallet and paste its public key (xpub) here")\n',
 )
+# The customer's browser sends the total of the cart. Bitcart does not compare it with the products, so anybody
+# could buy at a price of their own. The store itself (logged in or with a token) can still set any price.
+invoices = "/app/api/services/crud/invoices.py"
+replace(
+    invoices,
+    "            await self.validate_stock_levels(products)\n",
+    "            await self.validate_stock_levels(products)\n"
+    "            if not is_store_admin:\n"
+    "                await self.validate_product_prices(products, data, store)\n",
+)
+head = "    async def validate_stock_levels(self, products: dict[str, int]) -> None:\n"
+replace(
+    invoices,
+    head,
+    '''    async def validate_product_prices(self, products: dict[str, int], data: dict[str, Any], store: models.Store) -> None:
+        rows = (
+            await self.session.execute(
+                select(models.Product.id, models.Product.price).where(
+                    models.Product.id.in_(list(products)), models.Product.store_id == store.id
+                )
+            )
+        ).all()
+        currency = self.resolve_currency("", store)
+        if len(rows) != len(products) or data["currency"].upper() != currency.upper():
+            raise HTTPException(422, "These products are not sold by this store in this currency")
+        total = sum((price * products[product_id] for product_id, price in rows), Decimal(0))
+        # The shop page rounds the total to the decimals of the currency.
+        if data["price"] < currency_table.round_received(currency, total) or (total > 0 and data["price"] <= 0):
+            raise HTTPException(
+                422, "The price of a product has changed. Please refresh your page and re-fill your cart from scratch"
+            )
+
+'''
+    + head,
+)

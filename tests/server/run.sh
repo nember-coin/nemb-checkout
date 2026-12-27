@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the whole checkout server against a pretend NEMB server with a home-made chain. No real coins, no network.
-#   tests/server/run.sh payments 18101     tests/server/run.sh trouble 18102      (KEEP=1 leaves it running)
+#   tests/server/run.sh payments 18101     tests/server/run.sh trouble 18102      tests/server/run.sh shop 18103      (KEEP=1 leaves it running)
 D=$(cd "$(dirname "$0")/../.." && pwd); P=nembt-$1; W=$(mktemp -d)
 C="docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v $D:$D:ro -v $W:$W -w $D
  -e COMPOSE_PROJECT_NAME=$P -e COMPOSE_FILE=$D/docker-compose.yml:$D/tests/server/mock.yml -e TESTDIR=$D/tests/server

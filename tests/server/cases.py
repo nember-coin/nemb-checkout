@@ -1,4 +1,4 @@
-import json, subprocess, sys, time, urllib.error, urllib.request
+import json, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 part, port, P, W, C = sys.argv[1:6]
 B = f"http://127.0.0.1:{port}/api"; tok = None; bad = 0
 run = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, **k)
@@ -71,6 +71,19 @@ if part == "payments":
     f = q("PATCH", "/stores/"+s2, {"checkout_settings": {"expiration": 1}}); f = inv(4, s2)
     x = wait_status(f[0], "expired", 80); check("unpaid order expires", x[0] == "expired", x); pay(f[1], 4*N, 1); time.sleep(5); print("      paid after expiry:", brief(f[0]))
     x = q("GET", f"/invoices?query={f[1]}"); check("invoice is found by its address", [y["id"] for y in x.get("result", [])] == [f[0]], str(x)[:200])
+elif part == "shop":
+    s3, eur = store(1), q("POST", "/stores", {"name": "e", "wallets": [wallet], "default_currency": "EUR", "checkout_settings": {"rate_rules": "X_X = coingecko(X_X)\nNEMB_EUR = 0.5"}})["id"]
+    def prod(store, price, n=-1):
+        d = urllib.parse.urlencode({"data": json.dumps({"name": "p", "price": price, "quantity": n, "store_id": store})}).encode()
+        return json.load(urllib.request.urlopen(urllib.request.Request(B+"/products", d, {"Authorization": "Bearer "+tok}), timeout=60))["id"]
+    p1, p2, p3, free = prod(s3, "0.1", 5), prod(s3, "0.2"), prod(eur, "0.333"), prod(s3, "0")
+    buy = lambda price, products, store=s3, cur="NEMB", **k: inv(price, store, currency=cur, products=products, **k)[2]
+    for name, x in (("right price", buy("0.30000000", {p1: 1, p2: 1})), ("three pieces", buy("0.3", {p1: 3})), ("no currency", buy("0.1", {p1: 1}, cur="")), ("products as a list", buy("0.3", [p1, p2])), ("more than the price", buy("1", {p1: 1})),
+                    ("EUR total rounded by the shop page", buy("0.67", {p3: 2}, eur, "EUR")), ("EUR total rounded down", buy("0.33", {p3: 1}, eur, "EUR")), ("free product", buy("0", {free: 1})), ("no products, own price", buy("0.00001", {}))): check("accepted: "+name, x.get("id"), x)
+    for name, x in (("lower price", buy("0.00001", {p1: 1})), ("one favil less", buy("0.29999999", {p1: 1, p2: 1})), ("price of one for three", buy("0.1", {p1: 3})), ("list with a lower price", buy("0.1", [p1, p2])), ("price 0", buy("0", {p1: 1})), ("negative price", buy("-1", {p1: 1})),
+                    ("cheaper currency", buy("0.2", {p2: 1}, cur="JPY")), ("NEMB in a EUR store", buy("0.34", {p3: 1}, eur)), ("product of another store", buy("0.34", {p3: 1})), ("one cent less", buy("0.32", {p3: 1}, eur, "EUR")),
+                    ("more than in stock", buy("0.6", {p1: 6})), ("unknown product", buy("1", {"x": 1})), ("hidden behind an order number", q("POST", "/invoices/order_id/77", {"price": "0.01", "store_id": s3, "currency": "NEMB", "products": {p1: 1}}, auth=False))): check("refused: "+name, x.get("HTTP") in (403, 422), x)
+    x = q("POST", "/invoices", {"price": "0.05", "store_id": s3, "products": {p1: 1}}); check("the store itself can give a lower price", x.get("id"), x)
 else:
     s = store(1); a = inv(1, s); b = inv(2, s)
     ctl("/down"); time.sleep(2); t = time.time(); x = inv(3, s); check("no new payment address without a server", not x[2].get("payments"), x[:2]); print("      answered in %.0f s" % (time.time()-t))

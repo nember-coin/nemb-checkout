@@ -114,11 +114,14 @@ quantity goes down when a payment is complete, and -1 means unlimited. The custo
 the cart, can leave an email, an address and notes, and pays on the same page. You find the
 address and notes under Invoices, with the arrow at the start of the row.
 
-- **Compare the price before you deliver.** The customer's browser sends the total to the
-  server and Bitcart does not compare it with the prices of the products. Somebody can make
-  an invoice for your product with a lower price and pay that. Check the price and the
-  products of every order. The WooCommerce plugin does not have this problem, because it
-  compares the payment with the order.
+- The server refuses an order whose total is lower than the prices of its products, or whose
+  products or currency belong to another store. Plain Bitcart does not check this. If you raise
+  a price, customers who already have the product in the cart are asked to fill it again.
+- An order without products has the price that its sender chose, so look at the products and the
+  price before you deliver. A program of your own that sells products for less must log in with
+  a token of the store's owner.
+- If you use discounts: the discount of the first product counts for the whole cart. This is
+  how Bitcart works.
 - The shop tells the customer "Success!" when it sees the payment. Deliver only when the
   invoice is `complete`.
 - Things in an unpaid invoice are not reserved. Two customers can pay for the last one.
