@@ -14,7 +14,9 @@ panel and an API.
 
 - A server with Docker and the Docker Compose plugin, 2 GB of memory and about 5 GB
   of free disk space. Images exist for x86-64 and ARM64. It was tested on x86-64.
-- A domain name that points to the server, with ports 80 and 443 open.
+- A domain name that points to the server, with ports 80 and 443 open. Do this before
+  the last command under Start, otherwise the first certificate requests fail and Caddy
+  has to wait before it tries again.
 - The extended public key (starts with `xpub`) of a NEMB wallet that uses
   standard `N...` addresses. In Nember Wallet it is under Settings, "Key for a
   shop". Use a separate wallet for the shop: whoever has the key can see all its
