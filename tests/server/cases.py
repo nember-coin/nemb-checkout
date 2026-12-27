@@ -10,7 +10,11 @@ def q(m, p, d=None, auth=True):
     try: return json.load(urllib.request.urlopen(r, timeout=60))
     except urllib.error.HTTPError as e: return {"HTTP": e.code, "body": e.read().decode()[:300]}
     except OSError as e: return {"HTTP": 0, "body": str(e)}
-def ctl(p): return run("docker", "exec", P+"-mock-1", "python3", "-c", f"import urllib.request as u;print(u.urlopen('http://localhost:9000{p}').read().decode())").stdout.strip()
+def ctl_once(p): return run("docker", "exec", P+"-mock-1", "python3", "-c", f"import urllib.request as u;print(u.urlopen('http://localhost:9000{p}').read().decode())").stdout.strip()
+def ctl(p):  # after a restart the pretend server needs a moment; a payment that was never sent must not look like a lost one
+    x = until(lambda: ctl_once(p), 30)
+    if not x: sys.exit(f"The pretend server does not answer: {p}")
+    return x
 def st(i): return q("GET", "/invoices/"+i)
 def until(f, secs=40):
     end = time.time()+secs
