@@ -1,8 +1,11 @@
 <?php
 /**
  * Plugin Name: NEMB Checkout for WooCommerce
+ * Plugin URI: https://github.com/nember-coin/nemb-checkout
  * Description: Accept Nember (NEMB) through your own NEMB checkout server. Payments go straight to your wallet.
  * Version: 0.1.0
+ * Author: Nember developers
+ * Author URI: https://nember.org
  * Requires at least: 6.8
  * Requires PHP: 7.4
  * Requires Plugins: woocommerce

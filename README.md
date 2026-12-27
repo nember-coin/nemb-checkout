@@ -10,6 +10,11 @@ panel and an API.
 - No fee and no account with anyone.
 - This is not an official Bitcart package and Bitcart does not support it.
 
+Made by the developers of the Nember Network ([nember.org](https://nember.org)). The original is
+at [github.com/nember-coin/nemb-checkout](https://github.com/nember-coin/nemb-checkout). Get it only
+from there: a changed copy could send payments to somebody else. You may use, change and share it under
+the license, which asks you to keep the copyright notice.
+
 ## What you need
 
 - A server with Docker and the Docker Compose plugin, 2 GB of memory and about 5 GB
@@ -25,15 +30,17 @@ panel and an API.
 ## Start
 
 ```sh
-cp .env.example .env       # set your domain and DB_PASSWORD
+git clone https://github.com/nember-coin/nemb-checkout.git
+cd nemb-checkout
+cp .env.example .env       # then open .env and set your domain and DB_PASSWORD
 docker compose up -d --build backend worker
 docker compose exec backend python create_admin.py   # your email and a password
 docker compose up -d
 ```
 
-The second command starts only the inside of the server. Nobody can reach it from
+`up -d --build backend worker` starts only the inside of the server. Nobody can reach it from
 the internet until the last command, so the administrator account is surely yours.
-Nobody else can register after that. If the third command says that the server is not
+Nobody else can register after that. If `create_admin.py` says that the server is not
 ready, wait a minute and repeat it.
 
 Caddy gets the HTTPS certificate itself, usually within a minute. If the page
@@ -64,6 +71,36 @@ Then open `https://your-domain/admin`:
 
 Use one `xpub` on one server only. Two servers with the same key give the same
 addresses to different customers.
+
+## Security
+
+What the package does by itself:
+
+- The server has no key that can spend your coins. It refuses seeds and private keys.
+- Only ports 80 and 443 are open. The database, the coin daemon and the other parts are reachable
+  only inside Docker.
+- Nobody else can register, and a list of orders, customers or wallets needs a login.
+- Wrong passwords and wrong two-factor codes are limited.
+- An order counts as paid only after confirmations in the chain, 10 by default. The proof of work of
+  the blocks is checked on your own server.
+- The server refuses a cart whose price is lower than its products. The WooCommerce plugin compares the
+  amount and the currency with the order and ignores a forged notification.
+
+What you have to do:
+
+- Use a long password that you use nowhere else, and turn on two-factor login.
+- Keep the seed of the wallet on paper, never on the server. Move larger amounts to another wallet.
+- **Check now and then that the `xpub` in the admin panel is still yours.** Somebody who gets into the
+  admin panel or the server cannot take the coins that you have, but can send new payments to a wallet
+  of their own.
+- Install the updates of the server's system, and log in to it with an SSH key instead of a password.
+- Keep WordPress, WooCommerce and all other plugins up to date. Another plugin with a hole can change
+  your shop, whatever this one does.
+- Keep `.env` and the backups private.
+- Deliver only when an invoice is `complete`, and look at a large order yourself in the explorer.
+
+No software is free of mistakes, see Not tested yet. To report a security problem, see
+[SECURITY.md](SECURITY.md).
 
 ## Prices
 
@@ -268,5 +305,5 @@ docker compose exec -T nemb python - --all < tests/test_electrum_nemb.py
 `tests/server/run.sh` runs the whole server against a pretend NEMB server, and
 `tests/woocommerce/run.sh` does the same for the plugin.
 
-MIT license. Bitcart and Electrum are MIT licensed. emberpow and `nemb/pow/crypto` are
+MIT license, Copyright (c) 2026 Nember developers. Bitcart and Electrum are MIT licensed. emberpow and `nemb/pow/crypto` are
 Apache-2.0.
