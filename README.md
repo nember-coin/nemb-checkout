@@ -223,7 +223,8 @@ were not tested:
 - Emails to customers. Bitcart can send them when you set up a mail server.
 - An update to a newer version of Bitcart. Stay on the versions that this package pins.
 - ARM64 servers.
-- A WooCommerce shop on the public internet. The test shops ran on our own computer.
+- A WooCommerce shop at a commercial web host. A test shop with a public HTTPS address
+  worked, but it reached the internet through a tunnel.
 - The plugin with other PHP versions than 8.3. For 7.4 and 8.5 only the syntax was checked.
 
 Nobody outside the project has done a security audit. Start with small amounts, and tell us
