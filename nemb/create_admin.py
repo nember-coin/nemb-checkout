@@ -24,7 +24,7 @@ def call(path, data=None, token=None, method="POST"):
             detail = text
         return error.code, detail
     except OSError as error:
-        sys.exit(f"The server is not ready yet, try again in a minute ({error}).")
+        sys.exit(f"The server is not ready ({error}). Try again in a minute. If that does not help, see: docker compose logs backend")
 
 
 def finish(message=None):

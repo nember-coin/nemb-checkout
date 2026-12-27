@@ -1,3 +1,4 @@
 .env
 *.pyc
 __pycache__/
+nemb-checkout-*.tar.gz*

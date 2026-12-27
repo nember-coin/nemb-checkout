@@ -50,6 +50,14 @@ replace("/app/api/schemas/stores.py", "transaction_speed: int = 0", "transaction
 replace(
     "/app/api/schemas/policies.py", "allow_anonymous_configurator: bool = True", "allow_anonymous_configurator: bool = False"
 )
+# The first account becomes the administrator. Only somebody on the server itself can make it (create_admin.py).
+replace(
+    "/app/api/views/users.py",
+    "    await service.check_can_create(auth_user)\n",
+    "    await service.check_can_create(auth_user)\n"
+    '    if utils.routing.get_client_ip(request) != "127.0.0.1" and await service.repository.count() == 0:\n'
+    '        raise HTTPException(403, "Make the administrator on the server first: ./setup.sh")\n',
+)
 # The "+" button would make a wallet whose seed has been on the server.
 head = "    async def create_wallet_seed(self, data: CreateWalletData) -> dict[str, Any]:\n"
 replace(

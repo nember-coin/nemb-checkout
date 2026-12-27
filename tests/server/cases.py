@@ -32,10 +32,13 @@ pay = lambda a, sat, conf=0: ctl(f"/pay?addr={a}&sat={int(sat)}&conf={conf}" if 
 def store(speed=1, **k): return q("POST", "/stores", {"name": "s", "wallets": [wallet], "default_currency": "NEMB", "checkout_settings": {"transaction_speed": speed, **k}})["id"]
 
 print(f"== {part}")
+x = sh("docker", "compose", "build"); check("images are built", x.returncode == 0, x.stderr[-500:])
 sh("docker", "compose", "up", "-d", "backend", "worker", "mock")
 ready = until(lambda: "Application startup complete" in (x := run("docker", "logs", P+"-backend-1")).stdout+x.stderr, 90); check("server starts", ready)
 admin = lambda mail: run("docker", "exec", "-i", P+"-backend-1", "python", "create_admin.py", input=mail+"\ntestpassword1\n")
 check("nothing is open before the administrator exists", q("GET", "/manage/policies").get("HTTP") == 0)
+code = "import json,urllib.request as u,urllib.error as e\ntry: print(u.urlopen(u.Request('http://backend:8000/users',json.dumps({'email':'x@example.com','password':'testpassword1'}).encode(),{'Content-Type':'application/json','X-Forwarded-For':'9.9.9.9'})).status)\nexcept e.HTTPError as x: print(x.code)"
+check("a stranger cannot become the administrator", (x := run("docker", "exec", P+"-mock-1", "python3", "-c", code)).stdout.strip() == "403", x.stdout+x.stderr[-300:])
 a = until(lambda: (x := admin("a@example.com")).returncode == 0 and x or None, 30); check("administrator from the command line", a, admin("a@example.com").stderr)
 check("second administrator refused", admin("c@example.com").returncode != 0)
 sh("docker", "compose", "up", "-d"); until(lambda: "HTTP" not in q("GET", "/manage/policies"), 60)
@@ -75,6 +78,37 @@ if part == "payments":
     f = q("PATCH", "/stores/"+s2, {"checkout_settings": {"expiration": 1}}); f = inv(4, s2)
     x = wait_status(f[0], "expired", 80); check("unpaid order expires", x[0] == "expired", x); pay(f[1], 4*N, 1); time.sleep(5); print("      paid after expiry:", brief(f[0]))
     x = q("GET", f"/invoices?query={f[1]}"); check("invoice is found by its address", [y["id"] for y in x.get("result", [])] == [f[0]], str(x)[:200])
+elif part == "limits":
+    import http.client, socket
+    s = store(); i = inv(1, s)[0]
+    w = socket.create_connection(("127.0.0.1", int(port))); opened = time.time()
+    w.sendall(f"GET /api/ws/invoices/{i} HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".encode())
+    x = w.recv(4096); check("payment page gets its live connection", b" 101 " in x[:20], x)
+    c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=60)
+    try: c.request("POST", "/api/invoices", b" "*(20*2**20), {"Content-Type": "application/json"}); x = c.getresponse().status
+    except OSError as e: x = type(e).__name__  # refused before all of it was sent
+    check("20 MB request refused", x in (413, "ConnectionResetError", "BrokenPipeError"), x); print("     ", x)
+    slow = []
+    for n in range(900 if sys.platform != "linux" else 3000):
+        try: k = socket.create_connection(("127.0.0.1", int(port)), timeout=5); k.sendall(b"POST /api/invoices HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"); slow.append(k)
+        except OSError: break
+    t0 = time.time(); x = [inv(1, s)[0] for _ in range(5)]; check(f"{len(slow)} unfinished requests do not block a customer", len(slow) > 800 and all(x) and time.time()-t0 < 15, (len(slow), x)); print("     ", round(time.time()-t0, 1), "s for 5 invoices")
+    see = lambda c, h, p: run("docker", "exec", f"{P}-{c}-1", "sh", "-c", f"nc -z -w 3 {h} {p} && echo open").stdout.strip()
+    check("the test itself can see an open port", see("checkout", "backend", 8000) == "open")
+    check("customer pages cannot reach the inside", not any(see("checkout", *x) for x in (("redis", 6379), ("database", 5432), ("nemb", 5000))))
+    x = json.loads(run("docker", "inspect", *run("docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={P}").stdout.split()).stdout); x = [k for k in x if "-mock-" not in k["Name"]]
+    check(f"logs, memory and rights of all {len(x)} parts are limited", len(x) == 10 and all(k["HostConfig"]["LogConfig"]["Config"].get("max-size") and k["HostConfig"]["Memory"] and "ALL" in (k["HostConfig"]["CapDrop"] or []) for k in x), [k["Name"] for k in x])
+    w.settimeout(1); pings = 0
+    def alive():  # like a browser, answer the server's pings
+        global pings
+        while time.time()-opened < 75:
+            try: x = w.recv(4096)
+            except TimeoutError: continue
+            except OSError: return False
+            if not x or x[0] == 0x88: return False
+            if x[0] == 0x89: pings += 1; w.sendall(bytes([0x8A, 0x80 | x[1], 0, 0, 0, 0])+x[2:2+x[1]])
+        return True
+    check("the live connection is still open after 75 s", alive()); print("     ", pings, "pings")
 elif part == "login":
     from concurrent.futures import ThreadPoolExecutor
     def login(pw, mail="a@example.com", path="/token", xff=None):
@@ -100,6 +134,12 @@ elif part == "login":
     clear(); check("then the right password works", login(good)[0] == 200)
     clear(); x = list(ThreadPoolExecutor(40).map(lambda i: login("wrong%d" % i)[0], range(40))); check("40 wrong passwords at once", x.count(401) == 10 and x.count(429) == 30, x)
     clear(); [login("wrong") for _ in range(9)]; login(good); x = [login("wrong")[0] for _ in range(2)]; check("an own login does not reset the count", x == [401, 429], x)
+    clear(); x = q("GET", "/users/2fa/totp/setup"); key = x.get("secret") or urllib.parse.parse_qs(urllib.parse.urlparse(next((v for v in x.values() if "otpauth" in str(v)), "")).query).get("secret", [""])[0]
+    totp = run("docker", "exec", P+"-backend-1", "python", "-c", f"import pyotp;print(pyotp.TOTP('{key}').now())").stdout.strip(); x = q("POST", "/users/2fa/totp/verify", {"code": totp, "password": good}); check("two-factor login on", "HTTP" not in x, x)
+    full = lambda: q("POST", "/token", {"email": "a@example.com", "password": good, "permissions": ["full_control"]}, auth=False)
+    x = full(); check("the password alone is not enough any more", not x.get("access_token"), x)
+    x = run("docker", "exec", P+"-backend-1", "python", "reset_2fa.py", "a@example.com"); check("lost device: two-factor off on the server", x.returncode == 0 and full().get("access_token"), x.stdout+x.stderr[-300:])
+    x = run("docker", "exec", "-i", P+"-backend-1", "python", "-m", "api.cli", "reset-password", "a@example.com", input="testpassword2\ntestpassword2\n"); print("     ", (x.stdout+x.stderr)[-200:].strip()); clear(); check("lost password: a new one works", login("testpassword2")[0] == 200, x.stderr[-300:])
     code = "from api.services.crud.tokens import TokenService as T;f=T.login_rate_key;print(f('2001:db8::1')==f('2001:db8::2:3'),f('2001:db8::1')!=f('2001:db8:0:1::1'),f('::ffff:1.2.3.4')==f('1.2.3.4'),f('1.2.3.4')!=f('1.2.3.5'),f(None))"
     x = run("docker", "exec", P+"-backend-1", "python", "-c", code); check("IPv6 addresses count by network", "True True True True login:rate:unknown" in x.stdout, x.stdout+x.stderr[-300:])
 elif part == "shop":

@@ -1,9 +1,26 @@
+{
+	# A client that sends its request very slowly must not block the others.
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 60s
+		}
+	}
+}
+
 {$SITE_ADDRESS} {
 	# Browsers use HTTPS only after the first visit. The login token is never sent in the clear.
 	header Strict-Transport-Security "max-age=31536000"
 
+	request_body {
+		max_size 10MB
+	}
+
 	handle_path /api/* {
-		reverse_proxy backend:8000
+		reverse_proxy backend:8000 {
+			# The backend gets a request only when all of it has arrived.
+			request_buffers 10MB
+		}
 	}
 	@checkout path /i/* /refunds/* /checkout/* /embed/* /modal/bitcart.js
 	handle @checkout {

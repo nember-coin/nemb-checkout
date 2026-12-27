@@ -18,6 +18,7 @@ else
 	address=$(getent ahosts "$domain" | awk '{print $1}' | sort -u | tr '\n' ' ') || true
 	[ "$address" ] || stop "$domain does not point to any server yet. Add an A record at your domain provider, wait a few minutes and run this again."
 	echo "$domain points to: $address"
+	case $address in *:*) stop "Remove the AAAA record of $domain. This server listens on IPv4 only, so some customers could not open it." ;; esac
 	printf 'Is that the public address of this server? [y/N] '
 	read -r answer
 	case $answer in y* | Y*) ;; *) stop "Change the A record of $domain first, then run this again." ;; esac
@@ -29,7 +30,8 @@ else
 fi
 
 echo "Building and starting the inside of the server. The first time takes a few minutes."
-docker compose up -d --build backend worker
+docker compose build
+docker compose up -d backend worker
 echo "Waiting for the server."
 n=0
 until docker compose exec -T backend python -c 'import urllib.request as u; u.urlopen("http://127.0.0.1:8000/cryptos", timeout=5)' >/dev/null 2>&1; do

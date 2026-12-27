@@ -1,7 +1,18 @@
 name: nemb-checkout
 
+# Without the log limit a stranger could fill the disk with requests.
+x-safe: &safe
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  pids_limit: 256
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
 x-backend: &backend
-  build: { context: ., target: backend }
+  <<: *safe
+  cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+  mem_limit: 768m
+  ulimits: { nofile: 65536 }
+  networks: [front, coin, data]
   image: nemb-checkout-backend
   restart: unless-stopped
   depends_on:
@@ -44,6 +55,11 @@ x-backend: &backend
 
 services:
   proxy:
+    <<: *safe
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    mem_limit: 512m
+    networks: [front]
     image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     ports:
@@ -57,14 +73,22 @@ services:
 
   backend:
     <<: *backend
+    build: { context: ., target: backend }
     command: just prod-api-up
 
   worker:
     <<: *backend
+    networks: [coin, data]
+    pull_policy: never # the backend builds the image
     command: just worker
 
   # Watches the chain. Holds only the extended public keys that you add in the admin panel.
   nemb:
+    <<: *safe
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 512m
+    networks: [coin]
     build: { context: ., target: daemon }
     image: nemb-checkout-daemon
     restart: unless-stopped
@@ -77,6 +101,11 @@ services:
       - nemb_data:/data
 
   admin:
+    <<: *safe
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 384m
+    networks: [front]
     image: bitcart/bitcart-admin:stable@sha256:617bb7ec3e1569046ca53c83273778bb040cdd17db56ced1e5156977f701bb04
     restart: unless-stopped
     command: yarn start
@@ -87,6 +116,11 @@ services:
       BITCART_STORE_HOST: ${SITE_HOST}
 
   store:
+    <<: *safe
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 384m
+    networks: [front]
     image: bitcart/bitcart-store:stable@sha256:d2f9516b35566347332a7704d701e75a988616db8478bcb222493ed363460600
     restart: unless-stopped
     command: yarn start
@@ -97,6 +131,10 @@ services:
       BITCART_ADMIN_ROOTPATH: /admin
 
   checkout:
+    <<: *safe
+    cap_add: [CHOWN, DAC_OVERRIDE, NET_BIND_SERVICE, SETGID, SETUID]
+    mem_limit: 96m
+    networks: [front]
     image: bitcart/bitcart-checkout:stable@sha256:ef02166405da0c159c9b393a829fac59a54c489da2fa5d2cbf46a097c73bb8be
     restart: unless-stopped
     environment:
@@ -104,6 +142,7 @@ services:
       BITCART_CHECKOUT_URL: ${SITE_URL}
 
   renderer:
+    <<: *safe
     image: bitcart/bitcart-renderer:stable@sha256:9dc15ee45486c0aa296f6db7b12106c01c06de84ffc0da0cf4e5111e5e08c8b9
     restart: unless-stopped
     network_mode: none
@@ -114,6 +153,10 @@ services:
       - renderer_socket:/run/renderer
 
   database:
+    <<: *safe
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    mem_limit: 512m
+    networks: [data]
     image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
@@ -127,8 +170,19 @@ services:
       - dbdata:/var/lib/postgresql/data
 
   redis:
+    <<: *safe
+    cap_add: [CHOWN, SETGID, SETUID]
+    mem_limit: 128m
+    networks: [data]
     image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     restart: unless-stopped
+
+# The pages that customers see cannot reach the database or the coin daemon.
+networks:
+  front:
+  coin:
+  data:
+    internal: true
 
 volumes:
   datadir:

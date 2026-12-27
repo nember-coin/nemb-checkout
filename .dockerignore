@@ -1,0 +1,4 @@
+.git
+.env*
+nemb-checkout-*.tar.gz*
+woocommerce

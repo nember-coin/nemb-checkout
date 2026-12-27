@@ -17,9 +17,10 @@ the license, which asks you to keep the copyright notice.
 
 ## What you need
 
-- A server with Docker and the Docker Compose plugin, 2 GB of memory and about 5 GB
+- A server with Docker and the Docker Compose plugin (check with `docker compose version`), 2 GB of memory and about 5 GB
   of free disk space. Images exist for x86-64 and ARM64. It was tested on x86-64.
-- A domain name that points to the server, with ports 80 and 443 open. Do this before
+- A domain name with an A record that points to the server, and no AAAA record (the package
+  listens on IPv4 only), with ports 80 and 443 open. Do this before
   you start, otherwise the first certificate requests fail and Caddy has to wait before it
   tries again.
 - The extended public key (starts with `xpub`) of a NEMB wallet that uses
@@ -38,8 +39,8 @@ cd nemb-checkout
 It asks for your domain, your email and a password, the `xpub` of your wallet and the name of your
 shop. Then it makes the administrator account, the wallet and the store, opens the server to the
 internet and shows the store ID for WooCommerce. If something goes wrong, run it again: it keeps
-what is already there. Nobody can reach the server before your account exists, and nobody else can
-register after that.
+what is already there. The administrator account can be made only on the server itself, and nobody
+else can register.
 
 Caddy gets the HTTPS certificate itself, usually within a minute. If the page
 does not open, check the domain and ports 80 and 443, then see
@@ -47,13 +48,14 @@ does not open, check the domain and ports 80 and 443, then see
 
 Then open `https://your-domain/admin`:
 
-1. Turn on two-factor login in the profile. After 10 wrong passwords in 15 minutes the
+1. Turn on two-factor login: the account icon at the top right, Profile, "Setup 2FA". Write
+   down the recovery codes and keep them on paper. After 10 wrong passwords in 15 minutes the
    server stops logins from that address until the 15 minutes are over. An attacker with
-   many addresses can still guess, so use a long password too. If you lock yourself out:
-   `docker compose exec redis sh -c 'redis-cli --scan --pattern "login:rate:*" | xargs -r redis-cli del'`
+   many addresses can still guess, so use a long password too.
    Behind Cloudflare or another proxy, all visitors can look like one address to the server,
    and then a stranger's wrong passwords stop your login as well.
-2. Make a small test payment to yourself and check that it reaches your wallet.
+2. Make a small invoice (Invoices, "New invoice"), open its link and pay it from another wallet.
+   Check that the address belongs to your shop's wallet and that the payment reaches it.
 
 Use one `xpub` on one server only. Two servers with the same key give the same
 addresses to different customers.
@@ -62,33 +64,38 @@ addresses to different customers.
 
 `setup.sh` does the same as this:
 
-1. `cp .env.example .env`, then set your domain and `DB_PASSWORD` in `.env`.
-2. `docker compose up -d --build backend worker`
-3. `docker compose exec backend python create_admin.py`
-4. `docker compose up -d`
+1. `cp .env.example .env && chmod 600 .env`, then open `.env`. Replace `pay.example.com` in all
+   three lines and set `DB_PASSWORD` (`openssl rand -hex 24`). Do not change the password later.
+2. `docker compose build`
+3. `docker compose up -d backend worker`
+4. `docker compose exec backend python create_admin.py`
+5. `docker compose up -d`
 
 If you gave no `xpub`, or want another store, use the admin panel:
 
 1. Wallets: add a wallet with currency `nemb` and paste your `xpub`. The server
    refuses seeds and private keys. The "+" button in that field does not work here
-   on purpose, because it would make a wallet whose seed has been on the server.
+   on purpose, because it would make a wallet whose seed has been on the server. Leave the wallet's own
+   "Transaction speed" empty, because it overrides the confirmations of the store.
 2. Stores: create a store with that wallet and choose `NEMB` as the default
    currency (the form starts with USD).
-3. The checkout settings of the store. `setup.sh` sets 60 minutes and no email:
-   - Confirmations: 10 by default, which is about 10 minutes, and 10 is the most.
+3. "Checkout settings", an icon in the row of the store. `setup.sh` sets 60 minutes and no email:
+   - Transaction speed is the number of confirmations: 10 by default, which is about 10 minutes, and 10 is the most.
      With 0 an order counts as paid before the payment is in a block, and such a
      payment can still disappear. Use fewer only for small amounts.
-   - Expiration: 15 minutes by default. 60 is safer, see Late payments.
-   - The checkout asks the customer for an email by default. Turn that off if you do
-     not need it.
+   - Invoice expiration: 15 minutes by default. 60 is safer, see Late payments.
+   - "Require email on checkout" is on by default. Turn it off if you do not need the email.
 
 ## Security
 
 What the package does by itself:
 
 - The server has no key that can spend your coins. It refuses seeds and private keys.
-- Only ports 80 and 443 are open. The database, the coin daemon and the other parts are reachable
-  only inside Docker.
+- Only ports 80 and 443 are open. The database and the coin daemon are in separate networks inside
+  Docker, which the pages for customers cannot reach either. Each part has a memory limit and only the
+  rights that it needs.
+- The size and duration of requests and the size of the logs are limited, so that one stranger cannot
+  easily stop the server or fill its disk. A large attack from many addresses still can.
 - Nobody else can register, and a list of orders, customers or wallets needs a login.
 - Wrong passwords and wrong two-factor codes are limited.
 - An order counts as paid only after confirmations in the chain, 10 by default. The proof of work of
@@ -100,7 +107,8 @@ What you have to do:
 
 - Use a long password that you use nowhere else, and turn on two-factor login.
 - Keep the seed of the wallet on paper, never on the server. Move larger amounts to another wallet.
-- **Check now and then that the `xpub` in the admin panel is still yours.** Somebody who gets into the
+- **Check now and then that the `xpub` in the admin panel is still yours,** and that your
+  store uses that wallet and no other. Somebody who gets into the
   admin panel or the server cannot take the coins that you have, but can send new payments to a wallet
   of their own.
 - Install the updates of the server's system, and log in to it with an SSH key instead of a password.
@@ -116,8 +124,8 @@ No software is free of mistakes, see Not tested yet. To report a security proble
 
 Set the store currency to `NEMB` and prices are in NEMB. There is no exchange
 rate feed for NEMB. To show prices in another currency, set your own rate in
-the store's rate rules, for example 0.5 EUR for 1 NEMB. Keep both lines, the
-first one is needed for everything else:
+the store (the icon "Configure exchange rates", "Custom rate rules"), for example
+0.5 EUR for 1 NEMB. The first line is the rule for all other currencies:
 
 ```
 X_X = coingecko(X_X)
@@ -137,7 +145,8 @@ valuable.
 
 If a customer says that they have paid, ask for the transaction or the address. Look it
 up on the [explorer](https://explorer.nember.org) and search for the address under
-Invoices in the admin panel. If it is right, mark the invoice as complete there.
+Invoices in the admin panel. If it is right, tick the row of the invoice and choose
+"Mark as complete" under Actions.
 
 When the checkout has no connection to a NEMB server, new invoices offer no way to pay.
 Payments to invoices that are already open are found when the connection is back, if
@@ -154,8 +163,8 @@ You do not need a web shop to accept NEMB.
    minutes, for example 1440 for one day. Without it the setting of the store counts.
 2. The copy button in the list copies the ID of the invoice. The link for the customer is
    `https://your-domain/i/ID`. Send it by email or in a chat.
-3. Wait until the invoice is `complete`, then deliver. `paid` means that the payment has
-   been seen but does not have enough confirmations yet.
+3. Wait until the invoice is `complete`, then deliver. `paid` means only that the payment has been
+   seen, and `confirmed` that it is in a block but does not have enough confirmations yet.
 
 Everybody who has the link can see the invoice, also the email, address and notes in it.
 
@@ -201,13 +210,13 @@ marks the order as paid when the payment is complete.
 
 1. Make a zip of the folder `woocommerce/nemb-checkout-woocommerce` and upload it
    in WordPress under Plugins, "Add Plugin", "Upload Plugin". Activate it.
-2. Under WooCommerce, Settings, Payments, open "Nember (NEMB)". Enter the address
-   of your checkout server and the store ID from its admin panel.
+2. Under WooCommerce, Settings, Payments, open "Nember (NEMB)", tick
+   "Accept NEMB" and enter the address of your checkout server and the store ID from its admin panel.
 3. For prices in NEMB, choose the currency "Nember" under WooCommerce, Settings,
    General, with the currency position "Right with space". For prices in another
    currency, set a rate first (see Prices).
-4. In the store's checkout settings leave the creation of invoices without a login
-   (anonymous invoices) on. The shop has no login on the checkout server.
+4. In the store's checkout settings leave "Allow anonymous invoice creation"
+   on. The shop has no login on the checkout server.
 5. Buy something from yourself and check that the order becomes "Processing".
 
 What happens to an order:
@@ -241,7 +250,7 @@ under General so that nothing is rounded away.
 
 Refunds are not automatic: send the NEMB back from your wallet. A shop on the same
 private network as the checkout server must be added to the allowed internal hosts
-in the server's policies, otherwise Bitcart does not send notifications to it.
+under Server management, Policies, otherwise Bitcart does not send notifications to it.
 
 Tested with WordPress 7.2, WooCommerce 11.4 and PHP 8.3, with and without the new order
 storage (HPOS) and with a persistent object cache.
@@ -255,8 +264,12 @@ WordPress does not update this plugin by itself. To update it, upload the new zi
 ./restore.sh nemb-checkout-DATE.tar.gz        # on this server or on a new one
 ```
 
+- The folder must exist. Nothing is saved by itself, so run it regularly. The backup page in the admin
+  panel does not work in this package.
 - Copy the backup and `.env` to another computer and keep them private: they contain
   the accounts, the orders and your `xpub`.
+- Restore only backups that you made yourself. A backup from somebody else can bring its own
+  administrator and programs.
 - Do not delete single volumes. Without the daemon's data, invoices that are open can
   no longer be paid.
 - After restoring an old backup, addresses that were given out since then are given out
@@ -264,6 +277,22 @@ WordPress does not update this plugin by itself. To update it, upload the new zi
 - Your coins depend only on your wallet's seed, which is not on the server.
 - Images and Python code are pinned to exact versions. Update only to a version
   of this package that was tested, and make a backup first.
+
+## If something goes wrong
+
+Run these on the server, in the folder `nemb-checkout`.
+
+| Problem | What to do |
+| --- | --- |
+| The page does not open | `docker compose ps`, then `docker compose logs proxy` |
+| "port is already allocated" | Another web server uses port 80 or 443. Stop it, then `docker compose up -d` |
+| Forgotten password | `docker compose exec backend python -m api.cli reset-password you@example.com` |
+| Lost phone | Log in with a recovery code |
+| Lost phone and codes | `docker compose exec backend python reset_2fa.py you@example.com`, then turn two-factor login on again |
+| "Too many wrong passwords", also for you | Wait 15 minutes, or `docker compose exec redis sh -c 'redis-cli --scan --pattern "login:rate:*" \| xargs -r redis-cli del'` |
+| The backend restarts after you changed `DB_PASSWORD` | `docker compose exec database psql -U postgres -c "ALTER USER postgres PASSWORD 'the value in .env'"`, then `docker compose restart backend worker` |
+
+"Forgot password?" on the login page sends nothing unless you have set up a mail server.
 
 ## Not tested yet
 
@@ -285,6 +314,8 @@ if something does not work.
 
 ## Good to know
 
+- The first start needs the internet: besides the images it downloads a small file from bitcart.ai.
+- Requests can have 10 MB at most, also images that you upload in the admin panel.
 - The coin daemon checks every block header, including the whole proof of work, and
   follows the chain with the most work. Old blocks must match a list that comes with
   this package. A server that lies cannot make up a payment without real mining, but it

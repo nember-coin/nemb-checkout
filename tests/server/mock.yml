@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     entrypoint: ["/home/electrum/.venv/bin/python", "/m/server.py"]
     user: root
+    networks: [front, coin]
     volumes: ["${TESTDIR}/mock:/m:ro", "mock_state:/state"]
   nemb:
     # The real daemon, but it accepts the home-made chain of the mock server.

@@ -11,7 +11,8 @@ used:
 - without a GitHub account, write to `contact@nember.org`. Please say only
   what the problem is about and leave the details for the reply.
 
-Please include what you found, how to reproduce it, and which version you used. A
+Please include what you found, how to reproduce it, and which version you used (`git log -1` in the
+folder of the package, or the version of the plugin in WordPress). A
 maintainer will answer as soon as they can. Once a fix is released, the problem and the
 fix are described in public, and the reporter is credited if they wish.
 

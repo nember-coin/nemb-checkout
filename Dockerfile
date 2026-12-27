@@ -24,4 +24,4 @@ CMD ["just", "daemon", "nemb"]
 FROM bitcart/bitcart:stable@sha256:fb036085a1da40e5ad23f918aa730055db99913b6790d399177af3fcff5c53df AS backend
 COPY nemb/sdk_nemb.py nemb/patch_backend.py /tmp/
 RUN python /tmp/patch_backend.py && python -c "from bitcart import COINS; assert 'NEMB' in COINS"
-COPY nemb/create_admin.py /app/create_admin.py
+COPY nemb/create_admin.py nemb/reset_2fa.py /app/
