@@ -92,3 +92,56 @@ replace(
 '''
     + head,
 )
+# Bitcart limits wrong two-factor codes but not wrong passwords. Every try is counted before the password is checked,
+# so that many tries at once do not slip through, and a right password takes its own try back.
+tokens = "/app/api/services/crud/tokens.py"
+views = pathlib.Path("/app/api/views/token.py")
+text = views.read_text()
+call = "token_service.create_token(auth_data, token_data)"
+assert text.count(call) == 2, "Bitcart login changed"
+views.write_text(
+    text.replace(call, "token_service.create_token(auth_data, token_data, utils.routing.get_client_ip(request))")
+)
+replace(tokens, "import json\n", "import ipaddress\nimport json\n")
+replace(
+    tokens,
+    "        token_data: HTTPCreateLoginToken | None = None,\n    ) ->",
+    "        token_data: HTTPCreateLoginToken | None = None,\n        client_ip: str | None = None,\n    ) ->",
+)
+replace(tokens, "self.validate_credentials(user, token_data)", "self.validate_credentials(user, token_data, client_ip)")
+replace(
+    tokens,
+    "    async def validate_credentials(self, user: models.User | None | bool, token_data: HTTPCreateLoginToken) -> models.User:\n"
+    "        if not user:\n",
+    '''    @staticmethod
+    def login_rate_key(client_ip: str | None) -> str:
+        try:
+            address = ipaddress.ip_address(client_ip or "")
+        except ValueError:
+            return "login:rate:unknown"
+        address = getattr(address, "ipv4_mapped", None) or address
+        # One customer of an internet provider has a whole /64 of IPv6 addresses.
+        return f"login:rate:{ipaddress.ip_network((address, 64), strict=False) if address.version == 6 else address}"
+
+    async def validate_credentials(
+        self, user: models.User | None | bool, token_data: HTTPCreateLoginToken, client_ip: str | None = None
+    ) -> models.User:
+        if not user:
+            rate_key = self.login_rate_key(client_ip)
+            await utils.redis.check_rate_limit(
+                self.redis_pool, rate_key, 10, 15 * 60, "Too many wrong passwords. Please try again in 15 minutes."
+            )
+''',
+)
+# The answer and the time it takes must not tell whether an email has an account.
+replace(
+    tokens,
+    'raise HTTPException(401, {"message": "Unauthorized", "status": status})\n',
+    'raise HTTPException(401, {"message": "Unauthorized", "status": 401})\n'
+    "            await self.redis_pool.decr(rate_key)\n",
+)
+replace(
+    "/app/api/services/auth.py",
+    "        if not user:\n            return False, 404\n",
+    "        if not user:\n            self.password_hasher.get_password_hash(password)\n            return False, 404\n",
+)

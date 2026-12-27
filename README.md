@@ -42,7 +42,12 @@ does not open, check the domain and ports 80 and 443, then see
 
 Then open `https://your-domain/admin`:
 
-1. Turn on two-factor login in the profile.
+1. Turn on two-factor login in the profile. After 10 wrong passwords in 15 minutes the
+   server stops logins from that address until the 15 minutes are over. An attacker with
+   many addresses can still guess, so use a long password too. If you lock yourself out:
+   `docker compose exec redis sh -c 'redis-cli --scan --pattern "login:rate:*" | xargs -r redis-cli del'`
+   Behind Cloudflare or another proxy, all visitors can look like one address to the server,
+   and then a stranger's wrong passwords stop your login as well.
 2. Wallets: add a wallet with currency `nemb` and paste your `xpub`. The server
    refuses seeds and private keys. The "+" button in that field does not work here
    on purpose, because it would make a wallet whose seed has been on the server.

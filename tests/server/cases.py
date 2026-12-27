@@ -71,6 +71,33 @@ if part == "payments":
     f = q("PATCH", "/stores/"+s2, {"checkout_settings": {"expiration": 1}}); f = inv(4, s2)
     x = wait_status(f[0], "expired", 80); check("unpaid order expires", x[0] == "expired", x); pay(f[1], 4*N, 1); time.sleep(5); print("      paid after expiry:", brief(f[0]))
     x = q("GET", f"/invoices?query={f[1]}"); check("invoice is found by its address", [y["id"] for y in x.get("result", [])] == [f[0]], str(x)[:200])
+elif part == "login":
+    from concurrent.futures import ThreadPoolExecutor
+    def login(pw, mail="a@example.com", path="/token", xff=None):
+        d = json.dumps({"email": mail, "password": pw}).encode() if path == "/token" else urllib.parse.urlencode({"username": mail, "password": pw}).encode()
+        h = {"Content-Type": "application/json" if path == "/token" else "application/x-www-form-urlencoded", **({"X-Forwarded-For": xff} if xff else {})}
+        t = time.time()
+        try: r = urllib.request.urlopen(urllib.request.Request(B+path, d, h), timeout=60); return r.status, "", time.time()-t
+        except urllib.error.HTTPError as e: return e.code, e.read().decode(), time.time()-t
+    good, redis = "testpassword1", lambda *a: run("docker", "exec", P+"-redis-1", "redis-cli", *a).stdout.split()
+    keys = lambda: redis("--scan", "--pattern", "login:rate:*")
+    def clear(): [redis("del", k) for k in keys()]
+    clear(); check("30 right passwords are never limited", {login(good)[0] for _ in range(30)} == {200})
+    a, b = [login("wrong") for _ in range(4)], [login("wrong", "nobody@example.com") for _ in range(4)]
+    check("same answer for an unknown email", {x[:2] for x in a} == {x[:2] for x in b}, (a[0], b[0]))
+    ta, tb = (sorted(x[2] for x in y)[1] for y in (a, b)); check("same time for an unknown email", 0.5 < ta/tb < 2, (ta, tb)); print("     ", round(ta*1000), "ms and", round(tb*1000), "ms")
+    clear(); x = [login("wrong%d" % i)[0] for i in range(12)]; check("10 wrong passwords, then stop", x == [401]*10+[429]*2, x)
+    x = login(good); check("the right password waits too", x[0] == 429 and "15 minutes" in x[1], x)
+    check("a made up address does not help", {login("wrong", xff="9.9.9.%d" % i)[0] for i in range(5)} == {429}); check("nor the other login address", login(good, path="/token/oauth2")[0] == 429); check("nor another email", login("x", "b@example.com")[0] == 429)
+    check("who is logged in keeps working", "HTTP" not in q("GET", "/stores")); check("customers can still pay", inv(1, store())[0])
+    code = "import json,urllib.request as u;print(u.urlopen(u.Request('http://proxy/api/token',json.dumps({'email':'a@example.com','password':'testpassword1'}).encode(),{'Content-Type':'application/json','Host':'localhost'})).status)"
+    x = run("docker", "exec", P+"-mock-1", "python3", "-c", code); check("another address can log in", x.stdout.strip() == "200", x.stderr[-300:])
+    k = keys(); ttl = int(redis("ttl", next(k for k in k if redis("get", k)[0] != "0"))[0]); check("the block ends in 15 minutes", 0 < ttl <= 900, ttl)
+    clear(); check("then the right password works", login(good)[0] == 200)
+    clear(); x = list(ThreadPoolExecutor(40).map(lambda i: login("wrong%d" % i)[0], range(40))); check("40 wrong passwords at once", x.count(401) == 10 and x.count(429) == 30, x)
+    clear(); [login("wrong") for _ in range(9)]; login(good); x = [login("wrong")[0] for _ in range(2)]; check("an own login does not reset the count", x == [401, 429], x)
+    code = "from api.services.crud.tokens import TokenService as T;f=T.login_rate_key;print(f('2001:db8::1')==f('2001:db8::2:3'),f('2001:db8::1')!=f('2001:db8:0:1::1'),f('::ffff:1.2.3.4')==f('1.2.3.4'),f('1.2.3.4')!=f('1.2.3.5'),f(None))"
+    x = run("docker", "exec", P+"-backend-1", "python", "-c", code); check("IPv6 addresses count by network", "True True True True login:rate:unknown" in x.stdout, x.stdout+x.stderr[-300:])
 elif part == "shop":
     s3, eur = store(1), q("POST", "/stores", {"name": "e", "wallets": [wallet], "default_currency": "EUR", "checkout_settings": {"rate_rules": "X_X = coingecko(X_X)\nNEMB_EUR = 0.5"}})["id"]
     def prod(store, price, n=-1):
