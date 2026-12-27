@@ -122,6 +122,12 @@ What you have to do:
 No software is free of mistakes, see Not tested yet. To report a security problem, see
 [SECURITY.md](SECURITY.md).
 
+## Your logo
+
+The payment page shows the Nember logo. To show your own, put the link of a picture in "Custom logo
+link" in the checkout settings of the store. The small "Powered by Bitcart" at the bottom thanks the people
+whose work this package is built on. You can turn it off under Server management, Policies.
+
 ## Prices
 
 Set the store currency to `NEMB` and prices are in NEMB. There is no exchange

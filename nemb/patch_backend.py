@@ -50,6 +50,9 @@ replace("/app/api/schemas/stores.py", "transaction_speed: int = 0", "transaction
 replace(
     "/app/api/schemas/policies.py", "allow_anonymous_configurator: bool = True", "allow_anonymous_configurator: bool = False"
 )
+# The payment page shows the Nember logo until the shop sets its own, and credits Bitcart at the bottom.
+replace("/app/api/schemas/stores.py", 'custom_logo_link: str = ""', 'custom_logo_link: str = "/nemb-logo.svg"')
+replace("/app/api/schemas/policies.py", "allow_powered_by_bitcart: bool = False", "allow_powered_by_bitcart: bool = True")
 # The first account becomes the administrator. Only somebody on the server itself can make it (create_admin.py).
 replace(
     "/app/api/views/users.py",
