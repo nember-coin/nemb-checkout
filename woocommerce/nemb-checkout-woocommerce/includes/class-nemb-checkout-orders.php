@@ -15,6 +15,7 @@ class Nemb_Checkout_Orders {
 	const GROUP         = 'nemb-checkout';
 	const RESUME_OPTION = 'nemb_checkout_resume';
 	const CHECK_FOR     = 14 * DAY_IN_SECONDS;
+	const BUSY          = 2;
 
 	public static function init() {
 		add_action( 'woocommerce_api_nemb_checkout', array( __CLASS__, 'handle_notification' ) );
@@ -23,6 +24,16 @@ class Nemb_Checkout_Orders {
 		add_action( 'wp_loaded', array( __CLASS__, 'resume_checks' ) );
 		add_filter( 'woocommerce_order_actions', array( __CLASS__, 'add_order_action' ), 10, 2 );
 		add_action( 'woocommerce_order_action_nemb_checkout_check', array( __CLASS__, 'handle_order_action' ) );
+		add_filter( 'woocommerce_order_email_verification_grace_period', array( __CLASS__, 'always_verify_email' ), 10, 2 );
+	}
+
+	/**
+	 * Anyone with the invoice link can read the return address, which has the order key. For the first
+	 * minutes WooCommerce shows the customer's address to anyone with that key. Not for these orders:
+	 * a guest in another browser has to enter the email of the order.
+	 */
+	public static function always_verify_email( $seconds, $order = null ) {
+		return $order instanceof WC_Order && self::invoices( $order ) ? 0 : $seconds;
 	}
 
 	/** Anyone with the invoice link can read this address, so it has its own key, not the order key. */
@@ -52,6 +63,24 @@ class Nemb_Checkout_Orders {
 		);
 	}
 
+	/**
+	 * The invoices to ask about. After the shop has moved to another checkout server, the old one is
+	 * believed for a limited time, or not at all when the owner says so: its domain can get a new owner.
+	 */
+	public static function trusted_invoices( WC_Order $order ) {
+		$settings = (array) get_option( 'woocommerce_' . Nemb_Checkout_Gateway::ID . '_settings', array() );
+		$server   = Nemb_Checkout_Api::clean_url( isset( $settings['server_url'] ) ? $settings['server_url'] : '' );
+		$since    = isset( $settings['old_servers'] ) && 'no' === $settings['old_servers'] ? PHP_INT_MAX : time() - self::CHECK_FOR;
+		return array_values(
+			array_filter(
+				self::invoices( $order ),
+				function ( $record ) use ( $server, $since ) {
+					return $record['server'] === $server || $record['time'] > $since;
+				}
+			)
+		);
+	}
+
 	/** The checkout server calls this address. It does not repeat a failed call, so checks are also scheduled. */
 	public static function handle_notification() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- called by a server, checked with its token.
@@ -62,8 +91,17 @@ class Nemb_Checkout_Orders {
 			wp_send_json( array( 'ok' => false ), 404 );
 		}
 		try {
-			self::sync( $order_id );
+			$order = wc_get_order( $order_id );
+			if ( $order instanceof WC_Order && $order->get_meta( self::META_PAID ) ) {
+				self::check_soon( $order_id ); // Only a second payment can still matter.
+			} else {
+				self::sync( $order_id, 0 );
+			}
 		} catch ( Throwable $e ) {
+			if ( self::BUSY === $e->getCode() ) {
+				self::check_soon( $order_id );
+				wp_send_json( array( 'ok' => true ) );
+			}
 			self::log( $order_id, $e->getMessage() );
 			wp_send_json( array( 'ok' => false ), 503 );
 		}
@@ -75,6 +113,14 @@ class Nemb_Checkout_Orders {
 		if ( function_exists( 'as_schedule_single_action' ) ) {
 			as_unschedule_all_actions( self::CHECK_HOOK, array( $order_id ), self::GROUP );
 			as_schedule_single_action( time() + $delay, self::CHECK_HOOK, array( $order_id ), self::GROUP );
+		}
+	}
+
+	/** For notifications that are not handled at once. Many of them lead to one check, and cannot push it away. */
+	private static function check_soon( $order_id ) {
+		$next = function_exists( 'as_next_scheduled_action' ) ? as_next_scheduled_action( self::CHECK_HOOK, array( $order_id ), self::GROUP ) : false;
+		if ( ! is_int( $next ) || $next > time() + MINUTE_IN_SECONDS ) {
+			self::schedule_check( $order_id, 30 );
 		}
 	}
 
@@ -163,23 +209,26 @@ class Nemb_Checkout_Orders {
 			return;
 		}
 		try {
-			self::sync( $order_id );
+			self::sync( $order_id, 0 );
 		} catch ( Throwable $e ) {
-			self::log( $order_id, $e->getMessage() );
+			if ( self::BUSY !== $e->getCode() ) {
+				self::log( $order_id, $e->getMessage() );
+			}
 		}
 	}
 
 	/**
 	 * Runs the callback with a freshly read order while no other request can change its payment.
 	 *
+	 * @param int $wait How many seconds to wait for another request. Strangers can repeat some requests, so those do not wait.
 	 * @throws Exception When the order is busy or unknown.
 	 */
-	public static function locked( $order_id, callable $callback ) {
+	public static function locked( $order_id, callable $callback, $wait = 10 ) {
 		global $wpdb;
 		// Lock names belong to the whole database server and can have 64 characters.
 		$lock = 'nemb_checkout_' . md5( DB_NAME . '|' . $wpdb->prefix . '|' . $order_id );
-		if ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock ) ) ) {
-			throw new Exception( 'The order is busy.' );
+		if ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, $wait ) ) ) {
+			throw new Exception( 'The order is busy.', self::BUSY );
 		}
 		try {
 			$order = self::read_order( $order_id );
@@ -210,7 +259,7 @@ class Nemb_Checkout_Orders {
 	 * @return bool True when no invoice of the order can change any more.
 	 * @throws Exception When the checkout server gives no usable answer.
 	 */
-	public static function sync( $order_id ) {
+	public static function sync( $order_id, $wait = 10 ) {
 		return self::locked(
 			$order_id,
 			function ( WC_Order $order ) {
@@ -218,7 +267,7 @@ class Nemb_Checkout_Orders {
 				$complete = false;
 				$error    = null;
 				$down     = array();
-				foreach ( self::invoices( $order ) as $record ) {
+				foreach ( self::trusted_invoices( $order ) as $record ) {
 					if ( isset( $down[ $record['server'] ] ) ) {
 						continue; // Do not wait for the same dead server again.
 					}
@@ -242,7 +291,8 @@ class Nemb_Checkout_Orders {
 					throw $error;
 				}
 				return $settled && ( ! $complete || $order->is_paid() );
-			}
+			},
+			$wait
 		);
 	}
 
@@ -308,7 +358,13 @@ class Nemb_Checkout_Orders {
 			if ( $paid || $order->is_paid() ) {
 				self::note_once( $order, 'problem-' . $id, $text );
 			} else {
-				self::hold( $order, 'problem-' . $id, $text );
+				// Anyone can send a tiny part of the price. That must not take the goods out of the stock.
+				add_filter( 'woocommerce_payment_complete_reduce_order_stock', '__return_false', 99 );
+				try {
+					self::hold( $order, 'problem-' . $id, $text );
+				} finally {
+					remove_filter( 'woocommerce_payment_complete_reduce_order_stock', '__return_false', 99 );
+				}
 			}
 			return;
 		}

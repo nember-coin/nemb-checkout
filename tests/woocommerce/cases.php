@@ -60,6 +60,26 @@ echo "settings changed with open orders\n";
 $o = mk(); pay( $o ); $i = ids( $o )[0]; setting( array( 'store_id' => 'OTHERSTORE1', 'server_url' => 'https://old.test' ) ); setinv( $i, array( 'status' => 'complete' ) ); sy( $o ); ok( 'old invoice still counts', 'processing' === st( $o ), notes( $o ) );
 $o = mk(); pay( $o ); setting( array( 'store_id' => 'STORE12345', 'server_url' => 'https://pay.test' ) ); pay( $o ); ok( 'open order gets an invoice from the new store', 2 === count( ids( $o ) ) );
 
+$old = function ( $days ) { $o = mk(); setting( array( 'server_url' => 'https://old.test' ) ); pay( $o ); setting( array( 'server_url' => 'https://pay.test' ) ); $x = fresh( $o ); $rec = Nemb_Checkout_Orders::invoices( $x ); $rec[0]['time'] -= $days * 86400; $x->update_meta_data( '_nemb_checkout_invoices', $rec ); $x->save(); setinv( $rec[0]['id'], array( 'status' => 'complete' ) ); ev0(); return $o; };
+$o = $old( 13 ); sy( $o ); ok( 'previous server is believed for 14 days', 'processing' === st( $o ) );
+$o = $old( 15 ); $r = sy( $o ); ok( 'but not longer', true === $r && 'pending' === st( $o ) && '' === ev(), ev() ); pay( $o ); ok( 'also not when paying again', false === strpos( ev(), 'old' ) && 'pending' === st( $o ), ev() );
+$o = $old( 0 ); setting( array( 'old_servers' => 'no' ) ); sy( $o ); pay( $o ); setting( array( 'old_servers' => 'yes' ) ); ok( 'or not at all when turned off', 'pending' === st( $o ) && false === strpos( ev(), 'old' ), ev() );
+
+echo "strangers\n";
+$stock = function ( $o ) { $i = fresh( $o )->get_items(); return (int) wc_get_product( reset( $i )->get_product_id() )->get_stock_quantity(); };
+foreach ( array( 'pending', 'cancelled' ) as $s ) { $o = mk(); pay( $o ); if ( 'pending' !== $s ) { fresh( $o )->update_status( $s ); } setinv( ids( $o )[0], array( 'status' => 'expired', 'exception_status' => 'paid_partial', 'sent_amount' => '0.00000001' ) ); sy( $o ); ok( "$s, tiny payment: on hold, stock untouched", 'on-hold' === st( $o ) && 50 === $stock( $o ), st( $o ) . $stock( $o ) ); }
+fresh( $o )->update_status( 'processing' ); ok( 'accepted by the shop: stock goes down', 49 === $stock( $o ) );
+$o = mk(); pay( $o ); setinv( ids( $o )[0], array( 'status' => 'paid' ) ); sy( $o ); ok( 'full payment seen: stock goes down', 49 === $stock( $o ) );
+$grace = function ( $o ) { return apply_filters( 'woocommerce_order_email_verification_grace_period', 600, fresh( $o ), 'order-received' ); };
+ok( 'order key alone does not show the address', 0 === $grace( $o ) && 600 === $grace( mk() ) );
+$call = function ( $o ) { return json_decode( wp_remote_retrieve_body( wp_remote_get( Nemb_Checkout_Orders::notification_url( fresh( $o ) ), array( 'timeout' => 60 ) ) ), true ); };
+$o = mk(); pay( $o ); $i = ids( $o )[0]; setinv( $i, array( 'status' => 'complete' ) ); $r = $call( $o ); ok( 'notification over HTTP pays the order', array( 'ok' => true ) === $r && 'processing' === st( $o ), $r );
+as_unschedule_all_actions( 'nemb_checkout_check_order', array( $o ) ); ev0(); for ( $n = 0; $n < 5; $n++ ) { $r = $call( $o ); } $p = planned( $o );
+ok( 'repeated for a paid order: one planned check, no request', array( 'ok' => true ) === $r && 1 === count( $p ) && '' === ev(), array( $r, count( $p ), ev() ) );
+$key = key( $p ); $call( $o ); ok( 'and it stays where it is', $key === key( planned( $o ) ) );
+$o = mk(); pay( $o ); $t = microtime( true ); Nemb_Checkout_Orders::locked( $o, function () use ( $call, $o, &$r ) { ev0(); $r = $call( $o ); } ); $p = planned( $o );
+ok( 'order busy: answered at once, checked soon', array( 'ok' => true ) === $r && microtime( true ) - $t < 8 && '' === ev() && 1 === count( $p ) && reset( $p )->get_schedule()->get_date()->getTimestamp() < time() + 60, array( $r, microtime( true ) - $t, ev() ) );
+
 echo "odd states\n";
 $o = mk(); pay( $o ); $i = ids( $o )[0]; fresh( $o )->update_status( 'cancelled' ); setinv( $i, array( 'status' => 'complete' ) ); sy( $o ); ok( 'cancelled, then paid', 'processing' === st( $o ) );
 $o = mk(); pay( $o ); $i = ids( $o )[0]; setinv( $i, array( 'status' => 'complete', 'order_id' => '1' ) ); sy( $o ); ok( 'invoice of another order', 'on-hold' === st( $o ) && '' === paidby( $o ) );

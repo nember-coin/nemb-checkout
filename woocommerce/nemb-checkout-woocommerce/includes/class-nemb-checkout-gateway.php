@@ -49,6 +49,13 @@ class Nemb_Checkout_Gateway extends WC_Payment_Gateway {
 				'type'        => 'text',
 				'description' => __( 'From the admin panel of the checkout server, under Stores.', 'nemb-checkout-woocommerce' ),
 			),
+			'old_servers' => array(
+				'title'       => __( 'Previous server', 'nemb-checkout-woocommerce' ),
+				'type'        => 'checkbox',
+				'label'       => __( 'After a change of the address, accept payments to invoices of the previous server for 14 days', 'nemb-checkout-woocommerce' ),
+				'description' => __( 'Turn this off if somebody else may control the previous server or its domain.', 'nemb-checkout-woocommerce' ),
+				'default'     => 'yes',
+			),
 		);
 	}
 
@@ -140,7 +147,7 @@ class Nemb_Checkout_Gateway extends WC_Payment_Gateway {
 	/** @return string Where to send the customer: an invoice that is still good, a new one, or the order when nothing is left to pay. */
 	private function payment_page( WC_Order $order ) {
 		$reuse = '';
-		foreach ( array_reverse( Nemb_Checkout_Orders::invoices( $order ) ) as $record ) {
+		foreach ( array_reverse( Nemb_Checkout_Orders::trusted_invoices( $order ) ) as $record ) {
 			$current = $record['server'] === $this->server_url() && $record['store'] === $this->store_id();
 			try {
 				$invoice = ( new Nemb_Checkout_Api( $record['server'] ) )->get_invoice( $record['id'] );

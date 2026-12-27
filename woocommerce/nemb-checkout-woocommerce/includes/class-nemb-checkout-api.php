@@ -30,7 +30,7 @@ class Nemb_Checkout_Api {
 	}
 
 	public static function is_id( $id ) {
-		return is_string( $id ) && 1 === preg_match( '/^[A-Za-z0-9]{8,64}$/', $id );
+		return is_string( $id ) && 1 === preg_match( '/^[A-Za-z0-9]{8,64}$/D', $id );
 	}
 
 	public function checkout_url( $id ) {
@@ -65,6 +65,7 @@ class Nemb_Checkout_Api {
 			'method'      => $method,
 			'timeout'     => $timeout,
 			'redirection' => 0,
+			'limit_response_size' => MB_IN_BYTES,
 			'headers'     => array(
 				'Accept'       => 'application/json',
 				'Content-Type' => 'application/json',

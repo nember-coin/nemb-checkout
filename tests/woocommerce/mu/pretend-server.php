@@ -4,6 +4,9 @@ function ps_state() { return json_decode( @file_get_contents( '/state/inv.json' 
 function ps_save( $s ) { file_put_contents( '/state/inv.json', json_encode( $s ), LOCK_EX ); }
 function ps_log( $l ) { file_put_contents( '/state/ev.log', $l . "\n", FILE_APPEND ); }
 add_filter( 'pre_http_request', function ( $r, $a, $u ) {
+	if ( 0 === strpos( $u, 'http://localhost/' ) ) {
+		return $r; // The shop itself.
+	}
 	if ( ! preg_match( '~^https://(pay|old)\.test/api(/.*)$~', $u, $m ) ) {
 		return new WP_Error( 'blocked', 'blocked' );
 	}
